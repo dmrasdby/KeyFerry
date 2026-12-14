@@ -80,18 +80,22 @@ release 启用 R8（`isMinifyEnabled=true`，`isShrinkResources=false`，v2/v3 �
 
 PC 脚本：Windows PowerShell，双击 `pc/KFS.BAT` 或 `pc/KFU.BAT`。`KFS.BAT` 为纯 ASCII，ANSI 与 UTF-8 保存均可运行；同一串口只能开一个实例。
 
+## 备份与恢复
+
+设置页「备份与恢复」可把设置与常用文本（不含日志）备份到系统下载目录或 WebDAV：备份密码留空即明文，非空则 AES-256-GCM 加密；恢复时按文件头判断是否加密，加密文件才要求输入备份密码。明文文件同样含 WiFi / WebDAV 凭据，详见 [app/README.md](app/README.md)。
+
 ## 安全模型
 
 - BLE 配对为 Just Works（`sm_io_cap=BLE_HS_IO_NO_INPUT_OUTPUT`、`sm_mitm=0`、`sm_bonding=0`），链路不加密，近场可旁听；不调用 `ble_sm_configure_static_passkey()` 与 `ble_gap_security_initiate()`。
-- 8 个 GATT 特征均可明文写入，维护类命令（`bootloader`、`ota_lan` 等）目前无写权限分级；不要在不可信环境使用。
-- App 可设置访问密钥（`ctrl_key` 存 NVS，命令 `auth`/`setkey`/`delkey`）；HTTP 业务端点强制 Bearer token；token 可由 App 配网下发或设备生成一次，绝不回读。
-- Android 权限：`BLUETOOTH_SCAN`（neverForLocation）、`BLUETOOTH_CONNECT`、`ACCESS_FINE_LOCATION`（maxSdk 30）、`FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_CONNECTED_DEVICE`、`POST_NOTIFICATIONS`；明文网络配置仅用于点对点本地 HTTP。
+- 8 个 GATT 特征中 6 个可写，STATUS / LOG 为只读 + Notify；维护类命令（`bootloader`、`ota_lan` 等）目前无写权限分级；不要在不可信环境使用。
+- App 可设置访问密钥（`ctrl_key` 存 NVS，命令 `auth`/`setkey`/`delkey`）；HTTP 业务端点要求 Bearer token，token 由设备生成、不回读也不下发到 App。
+- Android 权限：`BLUETOOTH_SCAN`（neverForLocation）、`BLUETOOTH_CONNECT`、`ACCESS_FINE_LOCATION`（maxSdk 30）、`FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_CONNECTED_DEVICE`、`POST_NOTIFICATIONS`、`INTERNET`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`、`CHANGE_WIFI_STATE`。明文流量放行仅用于用户显式配置的 WebDAV 地址或局域网固件维护；录入链路本身不走网络。
 - 安全问题走 [SECURITY.md](SECURITY.md) 的私有通道，不在公开 issue 贴细节。
 
 ## 已知限制
 
-- 契约与实现存在漂移：部分命令字、9 个事件码、内容长度上限（契约 4096 / 实现 8192）未对齐；以契约文档为讨论基准。
-- `Ctrl+Space` 为 toggle 且固件读不到 IME 状态；空格与末尾字符偶发丢失；`key_delay` 代码默认 15ms，实测需 60ms 以上才稳定。
+- 契约与实现存在漂移：部分命令字、事件码、内容长度上限（契约 4096 / 实现 8192）未对齐；以契约文档为讨论基准。
+- `Ctrl+Space` 为 toggle 且固件读不到 IME 状态；空格与末尾字符偶发丢失；`key_delay` 当前默认 5ms。
 - MSC 镜像重写无并发保护；STATUS 的 `err`/`rssi`/`uptime_ms` 恒为 0；`ota_mark_valid()` 因未开 rollback 而是死代码。
 - host 单测未完整跑过；Android 14+ 前台服务行为与 100–300 次/天 的长期稳定性未真机验证。
 - 脚本模式（CDC / MSC）为实验性，需 PC 脚本配合。更多条目见 `firmware/README.md`。
