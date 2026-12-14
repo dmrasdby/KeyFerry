@@ -35,7 +35,7 @@ import kotlin.coroutines.resume
  * - 写入等 onCharacteristicWrite 回调才判成功，不再 writeCharacteristic 返回 true 就算成功
  * - STATUS Notify 解析成结构体，供「确认 READY(seq)」使用
  * - 所有 GATT 状态放 @Volatile / 并发容器，回调线程与 IO 协程不再竞态
- * 🔴 任何日志调用都不传正文、热点密码或 token。
+ * 🔴 任何日志调用都不传正文、WiFi 配网凭据。
  */
 class BleTransport(private val context: Context) : Transport {
 
@@ -47,7 +47,7 @@ class BleTransport(private val context: Context) : Transport {
     /** 主动读 STATUS 时等待 onCharacteristicRead 回调。 */
     @Volatile private var pendingRead: CompletableDeferred<Unit>? = null
     // 🔴 全局写锁：Android 同一时刻只允许一个 GATT 操作。按 mid 串行时，
-    // 后台 setConfig（如自动设 usb_msc/key_delay，mid 0x0005）和发送（0x0001）
+    // 后台 setConfig（如 key_delay，mid 0x0005）和发送（0x0001）
     // 会撞车 → 第二个 writeCharacteristic 同步返回 false →「写入启动失败」。
     // 用一把全局锁把所有特征写入串起来。
     private val writeLock = Mutex()
@@ -656,14 +656,7 @@ class BleTransport(private val context: Context) : Transport {
     /**
      * 下发 WiFi 凭据。
      *
-     * 🔴 [token] 为可选参数，用于避免「热点链路必然 401」。
-     *
-     * 若 token 由**设备**在配网时生成并写 NVS，而契约规定「token 绝不回读」，
-     * App 手里永远是空串，所有 HTTP 请求都会被判 401。
-     *
-     * 因此由 App 生成 token 并随凭据一起下发，设备不需要回读，红线不破。
-     * 固件 handle_wifi 只在 token 格式合法（16-64 个 hex）时才采用，
-     * 不传则由设备自己生成（热点链路将不可用）。
+     * 经 BLE 下发 WiFi 凭据，仅用于配网，凭据不回读。
      */
     suspend fun provisionWifi(ssid: String, pass: String, token: String = ""): Result<Unit> {
         val obj = JSONObject().put("ssid", ssid).put("pass", pass)
@@ -688,7 +681,7 @@ class BleTransport(private val context: Context) : Transport {
         if (data.size > maxPayload) {
             return@withLock Result.failure(IllegalStateException(
                 "内容 ${data.size} 字节超过单次 BLE 写入上限 $maxPayload 字节" +
-                    "（MTU $mtuSize）。请缩短内容，或改用局域网 HTTP 链路发送。"))
+                    "（MTU $mtuSize）。请缩短内容。"))
         }
 
         val deferred = CompletableDeferred<Result<Unit>>()

@@ -3,9 +3,11 @@
 原生 **Kotlin + Jetpack Compose + Material 3**，单 Activity，只出安卓。
 契约见 [docs/协议规范.md](../docs/协议规范.md)，输入方式适配见 [docs/输入模式系统适配.md](../docs/输入模式系统适配.md)。
 
-输入方式三选一：**GBK / VUC / UNICODE**，全部走直接输入，
-模板 `W400|{payload_direct}`。设备侧只负责把 App 编码好的 ASCII 指令流逐字敲进
-电脑；不提供盘符选择与 U 盘开关。
+输入方式共五种（代码 `InputMethod.kt` 的 5 个枚举）：3 种直接输入
+（**GBK / VUC / UNICODE**）+ 2 种脚本模式（**脚本串口 SCRIPT / 脚本 U 盘 UDISK**）。
+直接输入模板 `W400|{payload_direct}`，设备侧只负责把 App 编码好的 ASCII 指令流
+逐字敲进电脑；脚本模式由电脑端脚本接收（串口走 `kf_serial`，U 盘走 `kf_watch`）。
+不提供独立 U 盘开关；脚本 U 盘模式由输入方式联动 USB 模式。
 默认按键间隔 5ms。
 
 ## 构建
@@ -40,14 +42,14 @@ build-tools 35.0.0 + platform-tools，`<android-sdk>`）、Gradle 8.7。
 
 ### 构建产物
 
-| 变体 | 大小 | 说明 |
-|---|---|---|
-| `assembleRelease` | 约 3.6 MB | R8 混淆 + 删死代码，对外分发用 |
-| `assembleDebug` | 约 26 MB | 未混淆，崩溃栈可读，排查用 |
+| 变体 | 说明 |
+|---|---|
+| `assembleRelease` | release 经 R8 收缩（混淆 + 删死代码），对外分发用 |
+| `assembleDebug` | 未收缩，崩溃栈可读，排查用 |
 
 `release` 开启 `isMinifyEnabled=true`（混淆 + 删死代码）并只保留 v2/v3 签名；
 `isShrinkResources=false`（资源条目少，收益很小）。
-`proguard-rules.pro` 里有 4 组 keep：ViewRootForTest 伴生对象、
+`app/proguard-rules.pro` 里有 4 组 keep：ViewRootForTest 伴生对象、
 `boolean all(Function1)`、ServiceLoader SPI、androidx.startup —— 它们是
 R8 删代码后不闪退的必要条件，改动前请完整通读该文件。
 
@@ -67,7 +69,7 @@ R8 删代码后不闪退的必要条件，改动前请完整通读该文件。
 
 ### host 单测
 
-`:app:testDebugUnitTest` 在 host 上跑 JVM 单测，共 15 个，覆盖帧构建与契约边界、
+`:app:testDebugUnitTest` 在 host 上跑 JVM 单测，共 38 个，覆盖帧构建与契约边界、
 JSONL 字符串转义、日志字段白名单、直接输入编码等；不依赖设备或 Android 运行时。
 
 ### 构建注意事项
@@ -94,7 +96,7 @@ Material 3 Expressive 风格通过动态取色、大圆角形状与强调形状�
 |---|---|
 | 应用名 | 只留 `KeyFerry`，去掉「摆渡键盘」四字（`aapt badging` 可确认） |
 | 底部导航 | **药丸形液态玻璃悬浮栏**：半透明渐变底 + 顶部高光细描边 + 柔和投影；选中态是一块连续滑动的底板 |
-| 设置分级 | 一级有 5 个分组入口（键盘输入设置 / 外观 / 设备 / 诊断 / 关于），点进去才是详情；日志不占底部 Tab |
+| 设置分级 | 一级有 7 个入口（外观 / 设备 / 输入 / 录入脚本 / 备份与恢复 / 诊断 / 关于），点进去才是详情；日志不占底部 Tab |
 | 动画 | 页面切换方向一致（右进左退，退出 190ms < 进入 300ms）；按钮按下缩 0.96 弹簧回弹；首次进入主角先到、其余跟进；滑块弹簧 380/0.82；系统「减少动态效果」开启时全部 `snap`/`tween(0)` 直接到位 |
 | 状态栏 | **edge-to-edge**：状态栏/导航栏透明，内容用 `statusBarsPadding` / `navigationBarsPadding` 避开 |
 | 应用图标 | 「渡舟·光条」：舟形玻璃弧线 + 三道由短到长的光条。adaptive icon 的 foreground 用该图位图（5 档 108dp 画布），monochrome 重绘为渡舟镂空描边，前景内容占画布 44%（= 安全区 72/108 的 66%）；PNG 兜底与 adaptive 视觉一致 |
@@ -108,7 +110,7 @@ Material 3 Expressive 风格通过动态取色、大圆角形状与强调形状�
 ### 功能边界
 
 **能安装 ≠ 全功能可测**。当前 UI、契约类、Room、DataStore、
-`Frame`/`PureKbdEncoder`/`Logger`/链路 Transport 都是真实现：
+`DirectTypist` / `VucEncoder` / `InputMethod` / `Frame` / `Transport` 都是真实现：
 
 | 部分 | 状态 |
 |---|---|
@@ -116,7 +118,7 @@ Material 3 Expressive 风格通过动态取色、大圆角形状与强调形状�
 | 分享直达后台发送入口 | ✅ 真接 `ShareSender` → `Transport.sendText` → READY 确认 |
 | HomeScreen 点「发送」 | ✅ 真调 `Transport.sendText` |
 | 设置写入 DataStore、日志接 Room + 导出/清空、常用文本接 Room | ✅ 已接线 |
-| **端到端「发送文字到电脑」** | ✅ 已跑通（一台 Android 13 / SDK 33 设备 + Windows 主机）。BLE 配对/MTU/中文摆渡/CapsLock 补偿全部通过，详见 firmware/README.md 验收表 |
+| **端到端「发送文字到电脑」** | ✅ 已跑通（一台 Android 13 / SDK 33 设备 + Windows 主机）。BLE 配对/MTU/中文摆渡/CapsLock 补偿全部通过 |
 
 ⇒ App 侧链路已贯通；Android 14+ 前台服务限制与 100–300 次/天 长期稳定性尚未验证。
 
@@ -129,19 +131,35 @@ Material 3 Expressive 风格通过动态取色、大圆角形状与强调形状�
 | `ACCESS_FINE_LOCATION`（`maxSdkVersion=30`） | Android 11 及以下扫描回退 |
 | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Android 14+ 前台服务保活 |
 | `POST_NOTIFICATIONS` | 前台服务通知 |
-| `INTERNET` | 本地 HTTP（mDNS 已移除；网络状态权限仍保留用于判断连通性） |
+| `INTERNET` | WebDAV 备份（可选）与局域网固件维护 |
+| `ACCESS_NETWORK_STATE`（AndroidManifest.xml:16） | 判断网络连通性 |
+| `ACCESS_WIFI_STATE`（AndroidManifest.xml:17） | 读取 WiFi 连接状态 |
+| `CHANGE_WIFI_STATE`（AndroidManifest.xml:18） | 配网时切换 WiFi 状态 |
 
 `networkSecurityConfig`（`res/xml/network_security_config.xml`）允许明文，
-不访问任何外网服务。权限被拒时显示可操作引导页（事件码 8000/8001），不静默失败。
+仅用于用户在设置里显式配置的 WebDAV 地址或局域网固件维护；BLE 主链路不依赖网络。
+权限被拒时显示可操作引导页（事件码 8000/8001），不静默失败。
+
+## 备份与恢复
+
+设置页「备份与恢复」入口提供加密备份与恢复，覆盖**设置 + 常用文本**（不含日志）。
+
+- **加密**：用用户自设的备份密码做 AES-256-GCM 加密，密钥经 PBKDF2 派生；
+  备份密码不保存在 App，忘记即无法恢复（密码至少 6 位）。
+- **导出**：可导出为本地文件（SAF），或上传到 WebDAV（HTTP PUT，Basic Auth）。
+- **WebDAV 设置**：WebDAV 的 URL/用户名/密码保存在本机设置，并随加密备份一起导出。
+- **恢复**：支持从本地文件与 WebDAV 下载恢复；恢复会覆盖当前设置与常用文本，
+  且不可撤销。
+- 🔴 备份文件含 WiFi / WebDAV 凭据，必须使用强密码并妥善保管。
 
 ## 目录地图
 
 | 路径 | 职责 |
 |---|---|
-| `transport/Frame.kt` | 7 字节小端内容帧（BLE 与 HTTP 共用） |
-| `transport/Transport.kt` | 两条链路共用接口 |
+| `transport/Frame.kt` | 7 字节小端内容帧（仅 BLE 使用） |
+| `transport/Transport.kt` | BLE 链路统一接口（`Kind` 仅 `BLE`） |
 | `transport/BleTransport.kt` | 原生 BluetoothGatt，UUID 与契约 §2 一致 |
-| `transport/LinkManager.kt` | 链路单选互斥 |
+| `transport/LinkManager.kt` | BLE 单链路管理；已配对直连失败时自动降级为强制扫描 |
 | `encode/DirectTypist.kt` | 直接输入：文本 → 键序指令流（GBK / VUC / UNICODE） |
 | `data/` | Room（Preset / LogEntry）+ DataStore 设置 |
 | `log/` | Logger / EventCodes / LogExporter |
@@ -155,11 +173,12 @@ Material 3 Expressive 风格通过动态取色、大圆角形状与强调形状�
   `Logger.append` 参数名集合，`LogExporter` 输出不含禁词
 - `wifi_pass` / `token` 不进日志、不持久化明文密码
 - 读剪贴板**只在用户点按钮时**（Android 10+ 禁止后台读）
-- 链路**仅 BLE**（连接入口已并入设置页），无 ESP32 AP
+- 链路**仅 BLE**（连接入口在首页状态卡），无 ESP32 AP
 - App **不参与便携源码包同步**，便携源码包由使用者自行复制到设备侧
 
 ## 与固件的一致性
 
 UUID、内容帧、STATUS/CFG/CMD 字段、事件码数值、错误码、键序模板、
-四个 HTTP 端点、分区表全部以 `docs/协议规范.md` 为准。
+五个 HTTP 端点（`/api/text`、`/api/status`、`/api/log`、`/api/config`、`/api/ota`）、
+分区表全部以 `../docs/协议规范.md` 为准。
 **改字段先改契约，再同步固件与 App 两端。**

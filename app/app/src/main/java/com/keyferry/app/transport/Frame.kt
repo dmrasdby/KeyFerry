@@ -5,7 +5,7 @@ import java.nio.ByteOrder
 
 /**
  * 内容帧，逐字取自 docs/协议规范.md §1：小端序，7 字节固定头 + 载荷。
- * BLE TEXT 特征与 HTTP POST /api/text 共用同一个字节格式。
+ * BLE 内容帧，经 TEXT 特征传输。
  */
 object Frame {
     const val HEADER_SIZE = 7

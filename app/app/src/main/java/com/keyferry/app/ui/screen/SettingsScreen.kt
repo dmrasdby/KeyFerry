@@ -119,12 +119,13 @@ private enum class SettingsGroup(
     val icon: ImageVector,
     val isAction: Boolean = false,
 ) {
-    /* 顺序：外观、设备、输入、录入脚本、诊断、关于。
+    /* 顺序：外观、设备、输入、录入脚本、备份、诊断、关于。
      * 「录入脚本」是动作项（点击即以当前输入方式把脚本 BAT 输出到电脑），不进入详情页。 */
     APPEARANCE("外观", "配色方案、深浅模式、壁纸取色", Icons.Filled.Home),
     DEVICE("设备", "状态灯、访问密钥、WiFi", Icons.Filled.Build),
     KEYBOARD("输入", "换行方式、按键间隔、特殊按键延迟、长度上限", Icons.Filled.Create),
     SCRIPT_RECORD("录入脚本", "查看用法并把脚本逐字输出到电脑", Icons.Filled.Send),
+    BACKUP("备份与恢复", "加密备份、WebDAV、恢复", Icons.Filled.Create),
     DIAG("诊断", "测试发送、排查日志", Icons.Filled.List),
     ABOUT("关于", "版本、边界、重置所有设置", Icons.Filled.Info),
 }
@@ -248,6 +249,7 @@ private fun GroupDetail(
         Box(Modifier.weight(1f)) {
             when (group) {
                 SettingsGroup.SCRIPT_RECORD -> ScriptRecordDetail(scope, snackbar)
+                SettingsGroup.BACKUP -> DetailScroll { BackupDetail(scope, snackbar) }
                 SettingsGroup.KEYBOARD -> DetailScroll { KeyboardDetail(scope, snackbar) }
                 SettingsGroup.APPEARANCE -> DetailScroll { AppearanceDetail(scope, snackbar) }
                 SettingsGroup.DEVICE -> DetailScroll { DeviceDetail(scope, snackbar) }

@@ -16,4 +16,7 @@ interface PresetDao {
 
     @Query("DELETE FROM presets WHERE id = :id")
     suspend fun delete(id: Int)
+
+    @Query("DELETE FROM presets")
+    suspend fun clear()
 }

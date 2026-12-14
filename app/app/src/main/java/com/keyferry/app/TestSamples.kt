@@ -4,7 +4,7 @@ import android.content.Context
 import com.keyferry.app.encode.InputMethod
 
 /**
- * 内置测试文本（按输入方式各一份，三者都"显示即所发"）：
+ * 内置测试文本（按输入方式各一份，5 种都"显示即所发"）：
  *   · keyferry_test_gbk.txt     GBK 可表示的半角/中文（不含 ♥、€、BMP 外、emoji）
  *   · keyferry_test.txt         UNICODE 用半角通用（尾部在代码里追加生僻/emoji）
  *   · keyferry_test_vuc.txt     纯中文/全角（VUC：微软拼音 vuc 只对非 ASCII 有效）
@@ -31,9 +31,9 @@ object TestSamples {
         InputMethod.VUC -> load(context, R.raw.keyferry_test_vuc)
         // UNICODE：半角通用 + 生僻/emoji 尾巴。
         InputMethod.UNICODE -> load(context, R.raw.keyferry_test) + "\n" + UNICODE_TAIL
-        // SCRIPT：脚本模式整段粘贴，用通用文本即可（含中文/英文/换行）。
+        // SCRIPT：脚本模式复用通用文本。
         InputMethod.SCRIPT -> load(context, R.raw.keyferry_test)
-        // UDISK：U盘模式写 KF.txt，同样用通用文本。
+        // UDISK：脚本模式复用通用文本。
         InputMethod.UDISK -> load(context, R.raw.keyferry_test)
     }
 }

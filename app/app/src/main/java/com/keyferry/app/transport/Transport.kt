@@ -1,8 +1,8 @@
 package com.keyferry.app.transport
 
 /**
- * 两条链路共用的接口。上层 UI、剪贴板读取、错误提示完全共用，只换底层实现。
- * 链路单选互斥：切换时先断开上一个（协议规范 §0.4）。
+ * BLE 链路接口。上层 UI、剪贴板读取、错误提示完全共用，只换底层实现。
+ * 只维护 BLE 一条链路（协议规范 §0.4）。
  */
 interface Transport {
     val kind: Kind

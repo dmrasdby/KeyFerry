@@ -18,7 +18,8 @@ import kotlinx.coroutines.withContext
  * 发送路径与 HomeScreen 完全一致（两处必须同源，否则会出现「主屏能发、分享发不了」）：
  *   按当前「输入方式」编码 → 下发直接输入模板 → 发帧 → 等 READY → go()。
  *
- * 摆渡/CMD/Helper 三档已删除，只剩直接输入（GBK/VUC/UNICODE），
+ * 摆渡/CMD/Helper 三档已删除，直接输入（GBK/VUC/UNICODE）仍可用，
+ * 脚本串口 / 脚本 U 盘两种模式仍保留。
  * 所以这里也用 InputMethod.encode，模板固定 DIRECT_TPL。
  *
  * 🔴 文本不落盘、不进日志、不写通知；正文只在本函数的内存里。
@@ -79,10 +80,10 @@ object ShareSender {
             transport.sendText(frame, seq, mode).getOrThrow()
             // 3. 等设备确认落盘
             if (transport is BleTransport) transport.awaitReady(seq).getOrThrow()
-            // 4. 触发执行：脚本模式走 script 命令，U盘模式只写 KF.txt，其余走 go
+            // 4. 触发执行：脚本串口走 script 命令，脚本 U 盘只写 KF.txt，其余走 go
             when (method) {
                 InputMethod.SCRIPT -> transport.sendCommand("""{"c":"script"}""").getOrThrow()
-                InputMethod.UDISK -> { /* 仅写 KF.txt，电脑 U盘脚本负责粘贴 */ }
+                InputMethod.UDISK -> { /* 脚本 U 盘：仅写 KF.txt，电脑脚本负责粘贴 */ }
                 else -> transport.go().getOrThrow()
             }
         }

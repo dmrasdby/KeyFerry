@@ -3,7 +3,7 @@
     <!-- 应用名只保留 KeyFerry；「摆渡键盘」四字不显示 -->
     <string name="app_name">KeyFerry</string>
 
-    <!-- 底部导航四页（日志已并入设置内部） -->
+    <!-- 底部导航三页（日志已并入设置内部） -->
     <string name="nav_carry">搬运</string>
     <string name="nav_presets">常用文本</string>
     <string name="nav_settings">设置</string>

@@ -4,8 +4,11 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /**
@@ -72,6 +76,10 @@ class Settings(private val context: Context) {
         // 换行方式：enter / shift_enter。
         val NEWLINE_MODE = stringPreferencesKey("newline_mode")
         val SPECIAL_DELAY = intPreferencesKey("special_delay")
+        // WebDAV 备份目标；密码按用户选择保存在本机，备份文件本身另用备份密码加密。
+        val WEBDAV_URL = stringPreferencesKey("webdav_url")
+        val WEBDAV_USER = stringPreferencesKey("webdav_user")
+        val WEBDAV_PASS = stringPreferencesKey("webdav_pass")
     }
 
     /**
@@ -183,6 +191,9 @@ class Settings(private val context: Context) {
     val wifiEn: Flow<Boolean> = context.dataStore.data.map { it[Keys.WIFI_EN] ?: false }
     val newlineMode: Flow<String> = context.dataStore.data.map { it[Keys.NEWLINE_MODE] ?: DEFAULT_NEWLINE_MODE }
     val specialDelay: Flow<Int> = context.dataStore.data.map { it[Keys.SPECIAL_DELAY] ?: DEFAULT_SPECIAL_DELAY }
+    val webdavUrl: Flow<String> = context.dataStore.data.map { it[Keys.WEBDAV_URL] ?: "" }
+    val webdavUser: Flow<String> = context.dataStore.data.map { it[Keys.WEBDAV_USER] ?: "" }
+    val webdavPass: Flow<String> = context.dataStore.data.map { it[Keys.WEBDAV_PASS] ?: "" }
 
     /** 写方法：设置页 UI 不再用 remember 假状态，切页不丢。 */
     suspend fun setString(key: String, value: String) {
@@ -204,6 +215,27 @@ class Settings(private val context: Context) {
             val schema = prefs[Keys.SCHEMA]
             prefs.clear()
             if (schema != null) prefs[Keys.SCHEMA] = schema
+        }
+    }
+
+    /** 备份用：一次读取全部设置（含凭据，备份文件由用户另设的密码加密）。 */
+    suspend fun snapshot(): Map<String, Any?> =
+        context.dataStore.data.first().asMap().mapKeys { it.key.name }
+
+    /** 恢复用：清空后按备份内容写入；未知键忽略，类型按 DataStore 支持范围还原。 */
+    suspend fun restore(values: Map<String, Any?>) {
+        context.dataStore.edit { prefs ->
+            prefs.clear()
+            for ((name, value) in values) {
+                when (value) {
+                    is String -> prefs[stringPreferencesKey(name)] = value
+                    is Boolean -> prefs[booleanPreferencesKey(name)] = value
+                    is Int -> prefs[intPreferencesKey(name)] = value
+                    is Long -> prefs[longPreferencesKey(name)] = value
+                    is Float -> prefs[floatPreferencesKey(name)] = value
+                    is Double -> prefs[doublePreferencesKey(name)] = value
+                }
+            }
         }
     }
 

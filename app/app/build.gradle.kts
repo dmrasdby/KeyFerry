@@ -1,6 +1,6 @@
 // App 模块：所有版本取自 gradle/libs.versions.toml。
 //
-// 🔴 release 开启 R8（混淆 + 收缩 + 资源压缩），用于对外分发时提高逆向门槛。
+// 🔴 release 开启 R8（混淆 + 收缩），用于对外分发时提高逆向门槛。
 //    签名配置从 keystore.properties 读 —— 那个文件不进 Git，
 //    所以仓库在没有它的机器上仍然能构建（release 会退化成 debug 签名）。
 import java.util.Properties
@@ -29,8 +29,8 @@ android {
         applicationId = "com.keyferry.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 66
-        versionName = "1.11"
+        versionCode = 67
+        versionName = "1.12"
     }
 
     signingConfigs {
@@ -51,7 +51,7 @@ android {
     buildTypes {
         release {
             // ---- 加固 ----
-            // 混淆 + 删死代码：开（体积 20.2 MB → 3.6 MB 主要靠删死代码）
+            // 混淆 + 删死代码：开（体积显著收缩，主要靠删死代码）
             isMinifyEnabled = true
             // 资源收缩：关。资源只有 97 个条目，收益很小，
             // 且开关本身未单独验证，不值得再冒风险。
@@ -128,10 +128,9 @@ dependencies {
     implementation(libs.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.okhttp) // 仅热点链路本地 HTTP
+    implementation(libs.okhttp) // 供 WebDAV 备份使用
 
     // 仅 JVM 单测使用，不进 APK
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.reflect)
 }
-
