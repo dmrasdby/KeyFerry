@@ -432,7 +432,7 @@ tud_hid_n_report(0, 1, report, 9);
 | 1 | 不配 SMP | 设备不应答，直接失败 |
 | 2 | `NO_INPUT_OUTPUT` | Just Works；部分 Android 回 `auth_req=0x2d`（带 MITM 位）→ 30 秒超时 → 拆连接 |
 | 3 | `KEYBOARD_ONLY` + 静态码 | 双方都是"输入方"，没人显示码 → `status=1028`=`SMP_CONFIRM_VALUE_ERR`，全程不弹框 |
-| 4 | `DISPLAY_ONLY` + 静态码 `123456` | 在小米平板 Android 13 上曾打通（弹框输码 → BOND_BONDED） |
+| 4 | `DISPLAY_ONLY` + 静态码 `123456` | 在一台 Android 13 设备上曾打通（弹框输码 → BOND_BONDED） |
 
 组合 4 可打通，但代价是：
 - 每台新设备首次连接都要手动输 6 位码

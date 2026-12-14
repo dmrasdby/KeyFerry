@@ -903,7 +903,7 @@ static int gap_event_cb(struct ble_gap_event *ev, void *arg)
                  * 1) 连接后立刻发 Security Request 会打断主机的服务发现 ——
                  *    「连上了 status=0、MTU 也协商到 517，但 onServicesDiscovered
                  *    永不回调」，App 判定失败并反复重连，一次数据都发不出去。
-                 * 2) 延迟 1.5 秒发也不行：小米平板（MIUI / Android 13）回
+                  * 2) 延迟 1.5 秒发也不行：部分 Android 13 设备回
                  *    auth_req=0x2d（SC + **MITM** + Bonding + CT2），而设备是
                  *    io_cap=4（NoInputNoOutput）。MITM 配 NoInputNoOutput 协商不出
                  *    配对方式 → 等 30 秒超时 → "Pairing failed - prepare to
