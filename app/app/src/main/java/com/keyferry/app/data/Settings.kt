@@ -222,9 +222,11 @@ class Settings(private val context: Context) {
     suspend fun snapshot(): Map<String, Any?> =
         context.dataStore.data.first().asMap().mapKeys { it.key.name }
 
-    /** 恢复用：清空后按备份内容写入；未知键忽略，类型按 DataStore 支持范围还原。 */
+    /** 恢复用：清空后按备份内容写入；只写 DataStore 支持的类型。
+     * 旧备份可能没有 cfg_schema，此时保留当前值，避免冷启动重跑档位迁移把恢复好的设置改坏。 */
     suspend fun restore(values: Map<String, Any?>) {
         context.dataStore.edit { prefs ->
+            val currentSchema = prefs[Keys.SCHEMA]
             prefs.clear()
             for ((name, value) in values) {
                 when (value) {
@@ -235,6 +237,9 @@ class Settings(private val context: Context) {
                     is Float -> prefs[floatPreferencesKey(name)] = value
                     is Double -> prefs[doublePreferencesKey(name)] = value
                 }
+            }
+            if (prefs[Keys.SCHEMA] == null && currentSchema != null) {
+                prefs[Keys.SCHEMA] = currentSchema
             }
         }
     }

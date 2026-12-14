@@ -164,6 +164,42 @@ class BackupManagerTest {
         assertArrayEquals(ByteArray(0), BackupManager.decrypt(ByteArray(0), "pw".toCharArray()))
     }
 
+    @Test
+    fun `明文备份真实链路isEncryptdecryptparse往返一致`() {
+        val settings = linkedMapOf<String, Any?>(
+            "boolTrue" to true,
+            "boolFalse" to false,
+            "intValue" to 42,
+            "longValue" to 9_876_543_210L,
+            "stringValue" to "中文字符串",
+            "nullValue" to null,
+        )
+        val presets = listOf(
+            preset(1, "第一条", "内容 A"),
+            preset(2, "第二条", "内容 B"),
+        )
+
+        // 用真实 serialize() 输出走「明文备份 → 恢复」完整链路
+        val plain = BackupManager.serialize(settings, presets).toByteArray(Charsets.UTF_8)
+
+        assertFalse("serialize 输出不应带 KFB1 魔数", BackupManager.isEncrypted(plain))
+        assertArrayEquals(plain, BackupManager.decrypt(plain, "任意密码".toCharArray()))
+
+        val payload = BackupManager.parse(String(plain, Charsets.UTF_8))
+        assertEquals(settings, payload.settings)
+        assertEquals(presets, payload.presets)
+        assertEquals(true, payload.settings["boolTrue"])
+        assertEquals(false, payload.settings["boolFalse"])
+        assertEquals(42, payload.settings["intValue"])
+        assertEquals(9_876_543_210L, payload.settings["longValue"])
+        assertEquals("中文字符串", payload.settings["stringValue"])
+        assertEquals(null, payload.settings["nullValue"])
+        assertTrue(payload.settings.containsKey("nullValue"))
+        assertEquals(2, payload.presets.size)
+        assertEquals(presets[0], payload.presets[0])
+        assertEquals(presets[1], payload.presets[1])
+    }
+
     /** 在二进制里查找一段 ASCII 是否以连续字节出现。 */
     private fun containsAsciiSequence(haystack: ByteArray, needle: String): Boolean {
         val n = needle.toByteArray(Charsets.US_ASCII)

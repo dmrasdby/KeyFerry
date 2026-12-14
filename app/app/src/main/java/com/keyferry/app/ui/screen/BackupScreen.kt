@@ -1,6 +1,7 @@
 package com.keyferry.app.ui.screen
 
 import android.content.ContentValues
+import android.net.Uri
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -72,7 +74,7 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
     }
 
     suspend fun buildBytes(): ByteArray? {
-        if (backupPass.isNotBlank() && backupPass.length < 6) {
+        if (!backupPass.isBlank() && backupPass.length < 6) {
             toast("备份密码至少 6 位；留空则不加密")
             return null
         }
@@ -83,7 +85,7 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
                     container.db.presetDao().observeAll().first(),
                 )
                 val plain = json.toByteArray(Charsets.UTF_8)
-                if (backupPass.isEmpty()) plain
+                if (backupPass.isBlank()) plain
                 else BackupManager.encrypt(plain, backupPass.toCharArray())
             }
         }
@@ -93,35 +95,59 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
         }
     }
 
-    suspend fun writeToDownloads(bytes: ByteArray, name: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+    suspend fun writeToDownloads(bytes: ByteArray, name: String): Result<String> = withContext(Dispatchers.IO) {
+        var uri: Uri? = null
+        var written = false
+        try {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
-            val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            val target = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: error("无法创建下载文件")
-            ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("无法写入文件")
-            val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-            ctx.contentResolver.update(uri, done, null, null)
-            Unit
+            uri = target
+            ctx.contentResolver.openOutputStream(target)?.use { it.write(bytes) } ?: error("无法写入文件")
+            // 系统可能因重名改名，读回实际显示名用于提示
+            val actualName = ctx.contentResolver.query(
+                target, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null,
+            )?.use { cursor ->
+                val idx = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            } ?: name
+            written = true
+            Result.success(actualName)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            // 无论成功失败都复位 IS_PENDING；失败时删掉已 insert 的幽灵文件
+            uri?.let { u ->
+                val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                runCatching { ctx.contentResolver.update(u, done, null, null) }
+                if (!written) runCatching { ctx.contentResolver.delete(u, null, null) }
+            }
         }
     }
 
     suspend fun finishRestore(bytes: ByteArray, password: String) {
-        runCatching {
-            val plain = if (BackupManager.isEncrypted(bytes)) {
-                BackupManager.decrypt(bytes, password.toCharArray())
-            } else bytes
-            val payload = BackupManager.parse(String(plain, Charsets.UTF_8))
-            settings.restore(payload.settings)
-            container.db.presetDao().clear()
-            payload.presets.forEach { container.db.presetDao().upsert(it) }
-            toast("恢复成功：${payload.presets.size} 条常用文本与设置")
-        }.onFailure {
-            toast("恢复失败：密码不对或文件损坏（${it.message}）")
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val plain = if (BackupManager.isEncrypted(bytes)) {
+                    BackupManager.decrypt(bytes, password.toCharArray())
+                } else bytes
+                val payload = BackupManager.parse(String(plain, Charsets.UTF_8))
+                settings.restore(payload.settings)
+                container.db.presetDao().replaceAll(payload.presets)
+                payload.presets.size
+            }
         }
+        result.fold(
+            onSuccess = { count ->
+                restorePass = ""
+                toast("恢复成功：$count 条常用文本与设置")
+            },
+            onFailure = { toast("恢复失败：密码不对或文件损坏（${it.message}）") },
+        )
     }
 
     suspend fun handlePicked(bytes: ByteArray) {
@@ -138,14 +164,19 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
             toast("已取消选择备份文件")
             return@rememberLauncherForActivityResult
         }
-        val bytes = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-        if (bytes == null) toast("读取备份文件失败") else scope.launch { handlePicked(bytes) }
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            }
+            if (bytes == null) toast("读取备份文件失败") else handlePicked(bytes)
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionCard("备份密码（可选）") {
             Text(
-                "留空 = 明文备份；填 6 位以上 = AES-256-GCM 加密。备份密码不保存在 App，忘记后加密文件无法恢复。",
+                "留空 = 明文备份；填 6 位以上 = AES-256-GCM 加密。备份密码不保存在 App，忘记后加密文件无法恢复。" +
+                    "明文备份包含 WiFi / WebDAV 凭据，别放不可信位置。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -179,7 +210,7 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
                         val bytes = buildBytes() ?: return@launch
                         val name = fileName.ifBlank { "keyferry-backup.kfb" }
                         writeToDownloads(bytes, name).fold(
-                            onSuccess = { toast("备份成功：下载/$name") },
+                            onSuccess = { savedName -> toast("已保存到下载目录：$savedName") },
                             onFailure = { toast("备份失败：${it.message}") },
                         )
                     }
@@ -191,7 +222,8 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
         SectionCard("备份到 WebDAV") {
             Text(
                 "填完整文件地址（含文件名），例如 https://dav.example.com/keyferry/backups/latest.kfb。" +
-                    "地址、账号和密码保存在本机，并随备份一起导出。",
+                    "地址、账号和密码保存在本机，并随备份一起导出。" +
+                    "http 会明文传输账号密码，建议用 https。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -215,8 +247,8 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
                             )
                         }
                     },
-                    modifier = Modifier.weight(1f),
-                ) { Text("保存设置") }
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) { Text("保存设置", maxLines = 1) }
                 FilledTonalButton(
                     onClick = {
                         scope.launch {
@@ -227,22 +259,22 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
                             )
                         }
                     },
-                    modifier = Modifier.weight(1f),
-                ) { Text("备份到 WebDAV") }
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) { Text("开始备份", maxLines = 1) }
             }
         }
 
         SectionCard("恢复") {
             Text(
-                "先选备份文件；若文件已加密，会再让你输入备份密码。恢复会覆盖当前设置和全部常用文本，不能撤销。",
+                "先选备份文件（网盘即 WebDAV）；若文件已加密，会再让你输入备份密码。恢复会覆盖当前设置和全部常用文本，不能撤销。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = { openLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.weight(1f),
-                ) { Text("从本地恢复") }
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) { Text("本地恢复", maxLines = 1) }
                 Button(
                     onClick = {
                         scope.launch {
@@ -252,8 +284,8 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
                             )
                         }
                     },
-                    modifier = Modifier.weight(1f),
-                ) { Text("从 WebDAV 恢复") }
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) { Text("网盘恢复", maxLines = 1) }
             }
         }
     }
