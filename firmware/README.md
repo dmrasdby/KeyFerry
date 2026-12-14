@@ -1,6 +1,7 @@
 # KeyFerry 固件（ESP32-S3-WROOM-1-N16R8）
 
-插到电脑 USB 口，电脑多出一个**键盘 + 鼠标 + CDC 串口 + MSC 只读 U 盘**；手机通过 BLE
+插到电脑 USB 口，电脑多出一个**HID 键盘 + 鼠标**，并按配置叠加 **CDC 串口**或 **MSC 只读 U 盘**
+（两套配置互斥，默认 HID+CDC，写 `usb_mode` 并重启才切成 HID+MSC，不会同时出现）；手机通过 BLE
 把文字发过来，设备用键盘把文字逐字敲进电脑当前光标处。脚本串口（CDC）/ 脚本 U 盘（MSC）
 模式由电脑端脚本接收，实现整段快贴，属实验性功能。
 
@@ -8,7 +9,7 @@
 - 设计：[docs/输入模式系统适配.md](../docs/输入模式系统适配.md)
 
 ```
-手机 App ──BLE──> ESP32-S3 ──USB（HID 键盘 + CDC + MSC，脚本模式切换描述符）──> 电脑（免驱）
+手机 App ──BLE──> ESP32-S3 ──USB（HID 键盘 + 鼠标，互斥叠加 CDC 或 MSC）──> 电脑（免驱）
 ```
 
 ---
@@ -17,15 +18,15 @@
 
 | 项 | 状态 |
 |---|---|
-| 固件 | 1,103,616 字节（`0x10D700`），app 分区余量 73% |
+| 固件 | 1,073,712 字节（`0x106230`），app 分区余量 74% |
 | 工具链 | ESP-IDF v5.5.6（路径由 `IDF_PATH` 指定）；组件 `esp_tinyusb 2.4.0` / `tinyusb 0.21.0~6` |
-| USB 复合设备 | ✅ HID 键盘 + 鼠标 + CDC 串口 + MSC 只读盘（脚本串口 / 脚本 U 盘模式需要），无感叹号 |
+| USB 复合设备 | ✅ 两套互斥配置：HID 键盘+鼠标 + CDC 串口（默认）／HID 键盘+鼠标 + MSC 只读盘（`usb_mode` 切换并重启），无感叹号 |
 | BLE 配对 | ✅ **Just Works**（无配对码、不绑定） |
 | 直接输入（ASCII） | ✅ **CapsLock 开/关大小写都正确**（LED 解析按 `report_id` 分支） |
 | 摆渡（中文） | ✅ 一条 PowerShell 命令把 U 盘文本送进剪贴板，不开窗口 |
 | 免按键烧录 | ✅ 开机常连局域网，`kf_flash_auto.py` 一条命令 12-17 秒（视网段而定）完成 |
 | WiFi 断线重连 | ✅ 1s→2s→…→60s 指数退避 |
-| host 单测 | ❌ 未跑 |
+| host 单测 | 本机尚未跑过（缺 C 编译器），命令见 §九 |
 
 ### 关键实现约束
 
@@ -41,8 +42,8 @@
 - mDNS 已移除：主动向局域网广播设备名 + 固件版本是净负面；STATUS 已上报 IP，
   PC 工具靠该字段拿地址。移除省约 20KB flash + 4KB 任务栈。
 
-> ⚠️ **已知限制**：`Ctrl+Space` 是 toggle，约 50% 成功率（成败交替）。
-> 详见 §四「空格被输入法吃掉」。根治需目标机加英文键盘布局。
+> ⚠️ **已知限制**：中文输入法下空格可能被当作「上屏 / 候选确认」而丢失。
+> 当前键序模板不含 `Ctrl+Space`（设备发出的切换无效）；根治需目标机加英文键盘布局。
 
 ---
 
@@ -180,24 +181,24 @@ python firmware/tools/kf_ota.py
 
 ### 烧录后必须退出下载模式
 
-固件跑起来就**占用内部 USB PHY**（枚举成 HID+MSC），`USB-Serial-JTAG` 的 COM 口会
-**消失**。判别方法：
+固件跑起来就**占用内部 USB PHY**（枚举成 HID+CDC 或 HID+MSC，取决于 `usb_mode`），
+`USB-Serial-JTAG` 的 COM 口会**消失**。判别方法：
 
 - `VID_303A&PID_1001` → 下载模式（JTAG/serial）
-- `VID_303A&PID_4006` → 应用模式（HID+MSC 复合）
+- `VID_303A&PID_4006` → 应用模式（HID+CDC 或 HID+MSC 复合，按 NVS `usb_msc` 选择）
 
-### 🔴 OTA 后必须 `esp_ota_mark_app_valid_cancel_rollback`
+### OTA 回滚：当前未启用
 
-`esp_ota_set_boot_partition()` 把新分区标成 **PENDING_VERIFY**。新固件启动后
+`esp_ota_set_boot_partition()` 把新分区标成 **PENDING_VERIFY**。理论上新固件启动后
 **必须**调用 `esp_ota_mark_app_valid_cancel_rollback()`，否则 bootloader 会在下一次
-复位时**自动回滚**到旧分区。
+复位时**自动回滚**到旧分区（现象：OTA 报「成功」、设备也重启，但新命令一律返回
+`BLE_ATT_ERR_UNLIKELY`、`fw` 版本号不变，容易误判成「命令没实现」）。
 
-现象：OTA 报「成功」，设备也重启了，但新加的命令一律返回
-`BLE_ATT_ERR_UNLIKELY`，`fw` 版本号也没变 —— 因为跑的仍是旧固件。
-容易误判成「命令没实现」，实际是**被回滚了**。
-
-约束：`app_main()` **最前面**调用 `ota_mark_valid()`。放在业务初始化之后不行 ——
-那时若某项初始化失败导致重启，会被回滚，反而掩盖真正的问题。
+🔴 但当前 sdkconfig **未开 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`**，该机制不生效：
+`ota.c` 的 `ota_mark_valid()` 目前是**死代码**，坏固件也不会自动回滚。所以现在不必
+因为漏调它而担心回滚；**只有将来在 `sdkconfig.defaults` 打开该选项、真正启用回滚保护时**，
+才必须在新固件 `app_main()` **最前面**调用 `ota_mark_valid()`（放在业务初始化之后，
+初始化失败触发的重启会被误判成回滚，反而掩盖真正的问题）。
 
 ### 分区表
 
@@ -212,13 +213,15 @@ python firmware/tools/kf_ota.py
 
 设备**没有任何物理按键**。两种方式都由 App 发送后自动发 `{"c":"go"}` 触发。
 
-| 模式 | 模板 | 行为 | 中文 |
+| 方式 | 编码 / 模板 | 行为 | 中文 |
 |---|---|---|---|
-| **直接输入** | `Ctrl+Space\|W800\|{payload}` | 逐字敲进当前光标处，不碰剪贴板 | ❌ |
-| **摆渡**（默认） | `Win+R\|W1500\|Ctrl+Space\|W800\|{profile_cmd}\|Enter\|W1200\|Ctrl+V` | 一条 PowerShell 命令把 U 盘文本送进剪贴板 → 粘贴 | ✅ |
+| GBK（默认） | `W400\|{payload_direct}` + Alt+GBK 十进制码 | 逐字敲进当前光标处 | ✅ |
+| VUC | 同上，中文走微软拼音 `vuc` + 码点 | 逐字敲 | ✅ |
+| UNICODE | 同上，中文走 Alt+Unicode 码点 | 仅 RichEdit 3.0+ 控件 | ✅ |
+| 脚本串口 | `KFS.BAT`（CDC） | 整段文本写剪贴板 → `Ctrl+V` | ✅ |
+| 脚本 U 盘 | `KFU.BAT` + `KFU.PS1`（MSC） | 同上，特殊键段 SendKeys 直发 | ✅ |
 
-App 里点「发送」下方的「改用摆渡 / 改用直接输入」切换；
-**内容含非 ASCII 字符时自动走摆渡**（HID 键码表覆盖不到中文）。
+输入方式在 App 首页下拉选择，默认 GBK 直接输入；脚本模式为实验性，需 PC 端脚本配合。
 
 摆渡实际做的事：**不打开任何窗口**，用
 `powershell -NoProfile -c "gc E:\KF.txt -Raw|scb"`
@@ -258,7 +261,7 @@ App 里点「发送」下方的「改用摆渡 / 改用直接输入」切换；
 
 **根因**：中文输入法下空格键被 IME 当「上屏/确认候选」。
 
-**解法**：直接输入模板前置 `Ctrl+Space` 切英文。
+**解法**：目标机保持英文输入法；当前模板不含 `Ctrl+Space`（设备发出的切换无效）。
 
 **硬限制**：`Ctrl+Space` 是 **toggle 而不是「设为英文」**。
 
@@ -286,26 +289,22 @@ App 里点「发送」下方的「改用摆渡 / 改用直接输入」切换；
 2. **接受约 50% 成功率**，失败时再点一次发送（toggle 一次就翻回来）。
 3. **PC 端跑一个小工具**，用 `ImmSetOpenStatus` 强制英文（需要装软件）。
 
-当前固件保留 `Ctrl+Space`，属于方案 2。
+当前模板不依赖 `Ctrl+Space`（已移除），建议采用方案 1（目标机加英文布局）。
 
-### 为什么中文不能「直接输入」
+### 中文如何变成按键
 
-HID 键盘只能发**扫描码**，中文必须靠目标机的 IME：
+HID 键盘只能发扫描码，中文由 App 侧编码成键序指令流，固件逐字发送：
 
-- 敲拼音（`zhong`）→ IME 弹候选 → 按数字选词。
-- 候选顺序取决于词库、使用频率、上下文，**不可预测**。
-- 同一串拼音在不同机器、不同时间可能给出不同候选。
+- **GBK（默认）**：Alt + 小键盘十进制 GBK 码（按系统代码页 936 解释）。
+- **VUC**：微软拼音 `vuc` + 十六进制码点 + 空格上屏。
+- **UNICODE**：Alt + 十进制 Unicode 码点，仅 RichEdit 3.0+ 控件可靠。
 
-⇒ 做不到可靠自动化。**中文只能走摆渡（剪贴板）**，这条路径已验证可用。
+脚本串口 / 脚本 U 盘模式不走上述编码，由 PC 端把整段文本写进剪贴板再 `Ctrl+V`。
 
-> 不可行的方案：
-> - **Alt+Numpad 输入 Unicode**：会输出乱码（`664628%...`），
->   且中文码点要按 5 位数字，速度不可接受。
-> - **HID 声明为 Unicode 设备**：Windows 不支持标准 HID 键盘的 Unicode 输入路径。
+### 中文输入法会干扰 ASCII 键序
 
-### 🔴🔴 中文输入法会把 HID 敲的字母变成拼音
-
-**现象**：命令全错，运行框不关闭，一直抢焦点，用户窗口永远收不到内容。
+**现象**：目标机处于中文输入法时，HID 敲出的字母可能被 IME 组合成其它字符，导致内容错误。
+下面是一段历史示例（旧版摆渡命令，当前模板已不再发送这类命令）：
 
 设备敲的是
 ```
@@ -453,15 +452,18 @@ Just Works 的便利性远大于配对码带来的边际安全性。**
 
 ### MSC（U 盘）
 
-1. **8 个 MSC 回调必须 weak** —— esp_tinyusb 的 `tud_msc_*_cb` 是强符号，按它自己的
+1. **7 个 MSC 回调必须 weak** —— esp_tinyusb 的 `tud_msc_*_cb` 是强符号，按它自己的
    storage 句柄判断介质；本项目没注册 storage → 返回 `MEDIUM_NOT_PRESENT` →
    Windows 认定「无介质」，盘符出现但**容量 0 字节**。
-   ⇒ `patch_esp_tinyusb.py` 把 8 个回调统一改 weak
-   （`read10/write10/capacity/test_unit_ready/inquiry/start_stop/get_maxlun/scsi`），
-   本项目在 `msc_ramdisk.c` 里全部强定义。补丁按函数签名幂等，重复跑不叠加。
+   ⇒ `patch_esp_tinyusb.py` 的 `TARGETS` 把 7 个回调统一改 weak
+   （`read10/write10/capacity/test_unit_ready/inquiry/start_stop/get_maxlun`），
+   本项目在 `msc_ramdisk.c` 里强定义这 7 个。补丁按函数签名幂等，重复跑不叠加。
+   `tud_msc_scsi_cb` **不在补丁列表**：0x1E 已被 TinyUSB `proc_builtin_scsi` 接管，
+   沿用组件实现即可，避免丢掉组件的 sense key 上报。
    🔴 **组件管理器重拉后补丁会丢，每次构建前都要跑**（`build-and-flash.ps1` 已自动调用）。
-2. **FAT12 几何**：`LBA0 引导 / LBA1–2 FAT / LBA3–4 根目录 / LBA5–15 数据`，
-   按文件长度逐簇串 FAT 链（`KF.txt` 上限 18 簇 × 512B = 9216B；固定区 8 个文件合计 40,313 字节 = 81 簇，上限 89 簇，余 8 簇）。
+2. **FAT12 几何**：`LBA0 引导 / LBA1–2 FAT / LBA3–4 根目录 / LBA5–111 数据`，
+   按文件长度逐簇串 FAT 链（`KF.txt` 上限 34 簇 × 512B = 17,408B；固定区 2 个脚本
+   `KFU.BAT` 167B + `KFU.PS1` 5,255B 合计 5,422B = 12 簇）。
     根目录按 1 个扇区、数据区从 LBA4 起会与根目录第二扇区重叠。
 3. **根目录必须有卷标项**（attr `0x08`，名 `KEYFERRY   `）：只写 BPB 里的卷标，
    `vol` 会显示「无标签」。
@@ -504,12 +506,13 @@ Just Works 的便利性远大于配对码带来的边际安全性。**
 | `app_main.c` | 启动编排（含 LED 报告解析）+ `kf_switch_link()` 链路单选互斥 |
 | `protocol.h` / `event_codes.h` | 契约常量（平台无关，host 单测共用） |
 | `usb_device.c` | HID 复合描述符、键盘/鼠标 report、端点就绪轮询、LED 状态 |
-| `msc_ramdisk.c` | **56KB** 片内 SRAM FAT12 镜像、`KF.txt` + 8 个固定文件（3 个长名）、**SCSI WRITE 一律拒绝** |
+| `msc_ramdisk.c` | **56KB** 片内 SRAM FAT12 镜像、根目录仅 3 个文件（`KF.TXT` + `KFU.BAT` + `KFU.PS1`）、**SCSI WRITE 一律拒绝** |
 | `transport.c` | 契约 §1 **六步校验** → 写盘 → `READY(seq)`；`consume_ready(seq)` 比较后清除 |
 | `keyseq.c` | 键序模板展开、模式 A/B 分派、GO/CANCEL（`s_busy` 用 C11 原子 CAS） |
 | `ble_svc.c` | NimBLE GATT 8 特征、STATUS/CMD 分派、配对、广播看门狗、JSON 深度预检 |
-| `wifi_sta.c` | STA + 四个 HTTP 端点 + Bearer token + 局域网 OTA + **开机常连** + 断线重连 |
+| `wifi_sta.c` | STA + 4 个业务 HTTP 端点 + `/api/ota`（维护窗口与开机常连均注册）+ Bearer token + **开机常连** + 断线重连 |
 | `cfg.c` / `logbuf.c` / `macro.c` | NVS 设置 / 日志 PSRAM 环 / 常用文本 |
+| `led.c` / `script_link.c` / `boot_loader.c` | 已纳入构建：WS2812 状态灯 / CDC 脚本链路 / 免按键进下载模式（`RTC_CNTL_FORCE_DOWNLOAD_BOOT`） |
 | ~~`keymatrix.c` / `knob.c`~~ | 未纳入构建：只有配置存根、无 GPIO 读取、零调用。12 键/EC11 需重建 |
 | `ota.c` | 双分区 OTA：互斥锁 + `esp_ota_abort` + `SEQUENTIAL_WRITES` |
 
@@ -541,8 +544,9 @@ Just Works 的便利性远大于配对码带来的边际安全性。**
   `max_len=4096` 在 BLE 链路上不可达，HTTP 入口能到 4KB，两条链路上限不一致
 - `KF.txt` 强制 **UTF-8 带 BOM + CRLF**
 - 链路**单选互斥**：BLE 与热点不同时跑
-- HTTP **只有** `/api/text`、`/api/status`、`/api/log`、`/api/config`
-  （外加维护模式下的 `/api/ota`）；无 `/api/wifi`、无源码传输
+- HTTP 共 5 个端点：业务 4 个 `/api/text`、`/api/status`、`/api/log`、`/api/config`，
+  外加 `/api/ota`（维护窗口 `KF_WIFI_LAN_OTA` 与开机常连 `KF_WIFI_LAN_ALWAYS` 均注册，
+  热点模式不注册）；无 `/api/wifi`、无源码传输
 - **GPIO33–37 被 Octal PSRAM 占用，全部禁用**
 
 ---

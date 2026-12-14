@@ -11,7 +11,7 @@
 - BLE 配对为 Just Works，链路不加密；近场旁听者可截获内容。需要保密请使用应用层加密。
 - 8 个 GATT 特征均可明文写入，维护类命令（如 `bootloader`、`ota_lan`）目前没有写保护分级；给维护特征加 `WRITE_ENC` 是后续改进方向。
 - `/api/ota` 依赖 `X-KF-Flash` 请求头与维护/常连模式条件，不校验 Bearer token（token 不可回读，校验会死锁）；请在可信局域网内使用。
-- Access key 未设置时设备完全开放；`ctrl_key` 存于 NVS。
+- App 级访问密钥：可设置 `ctrl_key`（存 NVS，命令 `auth`/`setkey`/`delkey`）；未设置时设备完全开放，设置后须先认证才受理文本/命令/OTA。
 - 日志永不记录正文，字段白名单固定；`wifi_pass`、`token` 不回读、不打印、不进日志与源码快照。
 
 ## 使用建议
