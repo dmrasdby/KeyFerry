@@ -21,7 +21,6 @@ python firmware\tools\<脚本>.py
 | **`kf_flash_auto.py`** ⭐ | **局域网自动发现烧录** | **否** | **日常首选** |
 | `kf_ota_lan.py` | 局域网烧录（BLE 下发凭据） | 否 | 首次配网用 |
 | `kf_flash_usb.py` | USB 烧录（远程进下载模式） | 否 | 成功率不是 100% |
-| `kf_ota_wifi.py` | 设备热点 AP 烧录 | 否 | **会断 PC 网络**，不推荐 |
 | `kf_ota.py` | BLE OTA | 否 | 约 2 KB/s，最后手段 |
 
 ### `kf_flash_auto.py`（推荐）
