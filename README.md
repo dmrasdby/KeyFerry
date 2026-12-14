@@ -1,6 +1,8 @@
 # KeyFerry · 摆渡键盘
 
-![KeyFerry](assets/logo.png)
+<p align="center">
+  <img src="assets/logo.png" alt="KeyFerry" width="160">
+</p>
 
 An ESP32-S3 that types your phone's text into air-gapped Windows PCs over USB HID — no network, no drivers.
 
