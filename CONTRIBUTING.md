@@ -29,7 +29,7 @@
 
 ## 版本约定
 
-App（`versionName`）与固件（`KF_FW_VERSION`）保持同号，`versionCode` 每次发版递增。发版时同步更新 `CHANGELOG.md`。
+App（`versionName` / `versionCode`）与固件（`KF_FW_VERSION`）版本各自独立、不强制同号；各自有实质改动时分别递增。App 发版时更新 `CHANGELOG.md`。
 
 ## 许可证
 

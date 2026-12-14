@@ -10,7 +10,7 @@
  * 这样 host 单测测的是同一份常量与同一份算法，而不是另抄一份镜像。 */
 
 /* ---- 版本与硬上限（§3 / §0.6 / §0.7） ---- */
-#define KF_FW_VERSION               "1.14"
+#define KF_FW_VERSION               "1.9"
 #define KF_CONTENT_MAX_LEN_DEFAULT  8192u
 #define KF_FRAME_HEADER_SIZE        7u
 
