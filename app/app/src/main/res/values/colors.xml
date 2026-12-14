@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 品牌回退色：Android 12+ 用 dynamicLight/DarkColorScheme，
+         Android 10/11 回退到这四个值。Compose 主题在 ui/theme/Color.kt 里定义。 -->
+    <color name="brand_primary">#FF6750A4</color>
+    <color name="brand_on_primary">#FFFFFFFF</color>
+    <color name="brand_surface">#FFFFFBFE</color>
+    <color name="brand_on_surface">#FF1C1B1F</color>
+</resources>

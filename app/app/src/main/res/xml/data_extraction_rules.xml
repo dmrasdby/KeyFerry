@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ 数据导出规则：日志库与凭据都不随设备迁移导出 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="database" path="keyferry.db" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="keyferry.db" />
+    </device-transfer>
+</data-extraction-rules>

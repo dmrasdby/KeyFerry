@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 热点链路必须用 http://<局域网 IP>，Android 的 network-security-config
+     无法按网段放行，只能按域名。故 base-config 允许明文，
+     再由 HotspotTransport.isLocalAddress() 在运行时拒绝一切非本机/私有网段 host，
+     确保 Bearer token 不会被发到公网地址。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

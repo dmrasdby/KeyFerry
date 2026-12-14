@@ -1,0 +1,61 @@
+# KeyFerry 固件默认配置 —— ESP32-S3-WROOM-1-N16R8（16MB Flash / 8MB Octal PSRAM）
+# idf.py 首次构建读取本文件生成 sdkconfig；sdkconfig 是生成物，按契约 §11 不进便携包。
+# 个别 Kconfig 项名随 ESP-IDF v5.x 小版本与 esp_tinyusb 版本略有差异，构建时以 idf.py menuconfig 对表微调。
+
+# ---- 目标芯片 ----
+CONFIG_IDF_TARGET="esp32s3"
+
+# ---- 控制台走 UART0 ----
+# OTG 与 USB-Serial-JTAG 共用同一个内部 USB PHY，同时只能一个工作：native OTG 要枚举成 HID+MSC，
+# 所以 console 绝不能占用 USB CDC / USB-Serial-JTAG，否则设备不枚举或串口与 HID 互相打架。
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_USB_CDC=n
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=n
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+
+# ---- TinyUSB 类选择 ----
+# HID 键盘+鼠标 + CDC 串口（脚本模式 方案 S）；MSC/U 盘暂关（方案 U 后续）。
+CONFIG_TINYUSB_CDC_ENABLED=y
+# U 盘（MSC）类也编译进来：默认暴露 HID+CDC，U 模式时才切到 HID+MSC（盘符）。
+CONFIG_TINYUSB_MSC_ENABLED=y
+# esp_tinyusb v2.4 用 HID_COUNT（int）控制 HID 类编译，旧的 HID_ENABLED 项已不存在。
+# 1 = 单个 HID interface（键盘+鼠标共用，Report ID 1/2）；为 0 时 TinyUSB 裁掉
+# tud_hid_n_report，链接会报 undefined reference。
+CONFIG_TINYUSB_HID_COUNT=1
+
+# ---- BLE：NimBLE 协议栈（契约 §2） ----
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_CONTROLLER_ENABLED=y
+CONFIG_BT_BLUEDROID_ENABLED=n
+CONFIG_BTDM_CTRL_MODE_BLE_ONLY=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+# DLE 251 / MTU 517 / 优先 2M PHY：MTU 表在这里留空间，2M PHY 与 DLE 由 ble_svc.c 连接后运行时协商。
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=517
+CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="KeyFerry"
+# 🔴 静态配对码：Android 8+ 对 HID 类 BLE 设备强制绑定，12+ 还严格校验 IO Capability。
+# 无屏设备走 Just Works（NoInputNoOutput）在 Android 13 上会 30 秒超时并拆连接。
+# 开这个 Kconfig 后用 ble_sm_configure_static_passkey() 设固定码，
+# 协议栈在配对时自动提供，不需要手工 ble_sm_inject_io。
+CONFIG_BT_NIMBLE_STATIC_PASSKEY=y
+
+# ---- Flash / PSRAM 容量 ----
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
+# N16R8 为 8MB Octal PSRAM；logbuf 的 32KB 环缓冲落在 PSRAM，避免挤占片内 SRAM（RAM 盘也在片内）。
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_TYPE_ESPPSRAM64=y
+CONFIG_SPIRAM_USE_MALLOC=y
+
+# ---- 自定义分区表（契约 §10） ----
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
+
+# ---- 运行与噪声 ----
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# 应用日志只经 logbuf（契约 §6 白名单），压低 IDF 组件日志噪声，避免任何正文被默认串口日志带出。
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y

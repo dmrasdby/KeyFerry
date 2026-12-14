@@ -1,0 +1,17 @@
+# 多平台统一换行符：文本文件仓库内一律 LF
+* text=auto eol=lf
+
+# Windows 脚本必须保持 CRLF（批处理/PS1 在 LF 下可能执行异常）
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# 二进制资源不做换行符转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.bin binary
+*.elf binary
+*.map binary
+*.apk binary
+*.jar binary

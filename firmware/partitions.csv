@@ -1,0 +1,12 @@
+# KeyFerry 分区表 —— ESP32-S3-WROOM-1-N16R8（16MB Flash）
+# 逐字抄自 docs/协议规范.md §10；这是三端唯一契约，改本表前必须先改契约。
+# macro / logs 借 spiffs 标签，但固件用 esp_partition_* 裸读写，不挂文件系统（不调 esp_vfs / spiffs 挂载）。
+# 修改分区表需整片 USB 烧录，OTA 无法更新分区表。
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+otadata,  data, ota,     0xf000,   0x2000,
+phy_init, data, phy,     0x11000,  0x1000,
+ota_0,    app,  ota_0,   0x20000,  0x400000,
+ota_1,    app,  ota_1,   0x420000, 0x400000,
+macro,    data, spiffs,  0x820000, 0x100000,
+logs,     data, spiffs,  0x920000, 0x040000,

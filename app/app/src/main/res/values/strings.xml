@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 应用名只保留 KeyFerry；「摆渡键盘」四字不显示 -->
+    <string name="app_name">KeyFerry</string>
+
+    <!-- 底部导航四页（日志已并入设置内部） -->
+    <string name="nav_carry">搬运</string>
+    <string name="nav_presets">常用文本</string>
+    <string name="nav_settings">设置</string>
+
+    <!-- 主屏动作 -->
+    <string name="action_read_clipboard">读取剪贴板</string>
+    <string name="action_send">发送</string>
+
+    <!-- 权限引导 -->
+    <string name="perm_guide_title">需要附近设备权限</string>
+    <string name="perm_guide_body">BLE 扫描与连接需要「附近的设备」权限；Android 11 及以下需要定位权限。前台服务通知用于保持连接不被系统拉长间隔。权限被拒时无法搬运文本。</string>
+    <string name="perm_guide_action">重新授权</string>
+
+    <!-- 分享直达 -->
+    <string name="share_label">直接发送到 KeyFerry</string>
+    <string name="share_process_label">发到 KeyFerry</string>
+    <string name="share_processing">已在后台发送</string>
+    <string name="share_failed">发送失败，请打开 KeyFerry 查看</string>
+    <string name="share_empty">没有可发送的文本</string>
+    <string name="share_need_permission">请先打开一次 KeyFerry 授权附近设备权限</string>
+</resources>

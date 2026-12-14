@@ -1,0 +1,41 @@
+# 构建产物（可由源码重新生成，不进仓库）
+#
+# 🔴 APK 不进 Git 的理由：每次构建都会变（时间戳 + 签名），
+#    且体积 26MB。进仓库会让 .git 迅速膨胀到几百 MB，
+#    而它对「重现构建」毫无价值 —— 用源码 + gradle 随时能重建。
+#    最新 APK 就放在仓库根的 KeyFerry-<版本>.apk（工作区可见，Git 忽略）。
+KeyFerry-debug.apk
+*.apk
+*.aab
+firmware/prebuilt/*.elf
+firmware/prebuilt/*.map
+
+# 固件 prebuilt/*.bin 是**故意跟踪**的（不忽略）：
+#   体积小（bootloader 20KB + 分区表 3KB + app 1MB），
+#   且能让别人跳过整个 ESP-IDF 环境直接烧录验证。
+#   它随每次固件构建更新，一并提交。
+
+# 构建缓存与临时文件
+build/
+.gradle/
+.idea/
+.kotlin/
+__pycache__/
+*.pyc
+*.pyo
+*.class
+*.o
+*.a
+*.so
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# 本地环境配置（可能含路径或密钥）
+local.properties
+sdkconfig
+sdkconfig.old
+keystore.properties
+*.jks
+*.keystore

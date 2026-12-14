@@ -1,0 +1,12 @@
+# 由 ESP-IDF 组件管理器在首次构建时拉取。
+# NimBLE / WiFi / HTTP / NVS / OTA / cJSON 仍是 IDF 内置，靠 main/CMakeLists.txt
+# 的 REQUIRES 引入，不在此重复。
+#
+# 🔴 不引入 espressif/mdns：mDNS 主动向局域网广播设备名和固件版本，
+#    对「尽量低调」的摆渡设备是净负面；而 PC 工具本来就靠 BLE STATUS 的 ip 字段
+#    拿地址，mDNS 纯冗余。删掉省约 20KB flash + 4KB 任务栈。
+dependencies:
+  idf: ">=5.0"
+  # 锁 2.x 上界有据可依：组件注册表 v2.2.1 声明依赖 ESP-IDF >=5.0；
+  # v3.0.0 起要求 ESP-IDF >=5.3，且删除 tusb_msc_storage.h / tusb_cdc_acm.h 等兼容头（破坏性变更）。
+  espressif/esp_tinyusb: ">=2.2.1,<3.0.0"
