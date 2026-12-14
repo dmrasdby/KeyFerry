@@ -177,6 +177,13 @@ object BackupManager {
 
     // ---------------------------------------------------------------- 加解密
 
+    /**
+     * 判断备份数据是否加密：前 4 字节为 "KFB1" 魔数即视为加密，否则视为明文。
+     * 长度不足 4 字节时返回 false。
+     */
+    fun isEncrypted(data: ByteArray): Boolean =
+        data.size >= MAGIC_BYTES && data.copyOfRange(0, MAGIC_BYTES).contentEquals(magicAscii)
+
     /** 加密：KFB1 魔数 + 16B salt + 12B IV + AES-GCM 密文（含 tag）。 */
     fun encrypt(plain: ByteArray, password: CharArray): ByteArray {
         val salt = ByteArray(SALT_LEN).also { SecureRandom().nextBytes(it) }
@@ -194,10 +201,14 @@ object BackupManager {
     }
 
     /**
-     * 解密：校验魔数与最小长度；密码错误或数据损坏时由 GCM 校验失败抛异常
+     * 解密：明文备份（非 KFB1 魔数）直接原样返回；
+     * 加密备份校验魔数与最小长度，密码错误或数据损坏时由 GCM 校验失败抛异常
      * （AEADBadTagException），不返回任何明文。
      */
     fun decrypt(data: ByteArray, password: CharArray): ByteArray {
+        // 明文兼容：备份时未填密码的文件不加密，无需密码直接返回原始字节
+        if (!isEncrypted(data)) return data
+
         // 最小长度 = 魔数 + salt + IV + 128bit tag（可空明文）
         val minLength = MAGIC_BYTES + SALT_LEN + IV_LEN + (TAG_BITS / 8)
         if (data.size < minLength) throw IllegalArgumentException("backup data too short")

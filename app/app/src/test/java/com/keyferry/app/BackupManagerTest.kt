@@ -101,19 +101,15 @@ class BackupManagerTest {
 
     @Test
     fun `短数据和损坏密文解密抛异常`() {
+        // 带 KFB1 魔数但长度不足（缺 salt/IV/tag）→ 视为加密数据，抛异常
         assertThrows(Exception::class.java) {
-            BackupManager.decrypt(ByteArray(3), "pw".toCharArray())
+            BackupManager.decrypt("KFB1short".toByteArray(Charsets.US_ASCII), "pw".toCharArray())
         }
         assertThrows(Exception::class.java) {
             BackupManager.decrypt("KFB1".toByteArray(Charsets.US_ASCII), "pw".toCharArray())
         }
 
         val cipher = BackupManager.encrypt("payload".toByteArray(Charsets.UTF_8), "pw".toCharArray())
-        // 魔数错误
-        val badMagic = cipher.copyOf().also { it[0] = 'X'.code.toByte() }
-        assertThrows(Exception::class.java) {
-            BackupManager.decrypt(badMagic, "pw".toCharArray())
-        }
         // 密文位翻转，GCM tag 校验必失败
         val corrupted = cipher.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }
         assertThrows(Exception::class.java) {
@@ -139,6 +135,33 @@ class BackupManagerTest {
         val cipher = BackupManager.encrypt(json.toByteArray(Charsets.UTF_8), password.toCharArray())
         assertFalse(containsAsciiSequence(cipher, password))
         assertFalse(containsAsciiSequence(cipher, "wpa2-key"))
+    }
+
+    @Test
+    fun `isEncrypted正确区分加密与明文`() {
+        val plain = "{\"format\":\"keyferry-backup\",\"version\":1}".toByteArray(Charsets.UTF_8)
+        assertFalse("明文不应被识别为加密", BackupManager.isEncrypted(plain))
+        assertFalse("空数据不应被识别为加密", BackupManager.isEncrypted(ByteArray(0)))
+        assertFalse("不足 4 字节不应被识别为加密",
+            BackupManager.isEncrypted("KFB".toByteArray(Charsets.US_ASCII)))
+
+        val cipher = BackupManager.encrypt(plain, "pw".toCharArray())
+        assertTrue("KFB1 开头应被识别为加密", BackupManager.isEncrypted(cipher))
+
+        // 魔数被破坏后不再视为加密（按明文处理）
+        val badMagic = cipher.copyOf().also { it[0] = 'X'.code.toByte() }
+        assertFalse(BackupManager.isEncrypted(badMagic))
+    }
+
+    @Test
+    fun `明文decrypt原样返回`() {
+        val plain = "{\"format\":\"keyferry-backup\",\"settings\":{}}".toByteArray(Charsets.UTF_8)
+        assertArrayEquals(plain, BackupManager.decrypt(plain, "任意密码".toCharArray()))
+        assertArrayEquals(plain, BackupManager.decrypt(plain, CharArray(0)))
+        // 任意非魔数字节（含空数组）同样原样返回，且不校验密码
+        val junk = ByteArray(3) { it.toByte() }
+        assertArrayEquals(junk, BackupManager.decrypt(junk, "pw".toCharArray()))
+        assertArrayEquals(ByteArray(0), BackupManager.decrypt(ByteArray(0), "pw".toCharArray()))
     }
 
     /** 在二进制里查找一段 ASCII 是否以连续字节出现。 */

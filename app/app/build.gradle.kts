@@ -29,8 +29,8 @@ android {
         applicationId = "com.keyferry.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 67
-        versionName = "1.12"
+        versionCode = 68
+        versionName = "1.13"
     }
 
     signingConfigs {

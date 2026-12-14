@@ -1,23 +1,24 @@
 package com.keyferry.app.ui.screen
 
-import android.content.Context
+import android.content.ContentValues
+import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,12 +34,19 @@ import com.keyferry.app.AppContainer
 import com.keyferry.app.backup.BackupManager
 import com.keyferry.app.ui.component.SectionCard
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * 备份与恢复：设置 + 常用文本，AES-GCM 加密成单个文件。
- * 备份密码不落盘；WebDAV 地址/账号/密码按用户选择保存在设置里，并随加密备份一起导出。
+ * 备份与恢复：备份设置 + 常用文本（不含日志）。
+ * 密码留空 = 明文备份；填 6 位以上 = AES-256-GCM 加密。
+ * 恢复时按文件头判断是否加密，加密文件在选中后再询问密码。
+ * 所有成功与失败都弹 Toast，避免「点了没反应」。
  */
 @Composable
 fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
@@ -50,66 +58,101 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
     val webdavPass by settings.webdavPass.collectAsState(initial = "")
 
     var backupPass by remember { mutableStateOf("") }
+    var fileName by remember {
+        mutableStateOf("keyferry-backup-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault()).format(Date()) + ".kfb")
+    }
     var urlInput by remember { mutableStateOf(webdavUrl) }
     var userInput by remember { mutableStateOf(webdavUser) }
     var passInput by remember { mutableStateOf(webdavPass) }
-    var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingRestore by remember { mutableStateOf<ByteArray?>(null) }
+    var restorePass by remember { mutableStateOf("") }
 
-    suspend fun say(text: String) { snackbar.showSnackbar(text) }
-
-    suspend fun makeBackup(): ByteArray? {
-        if (backupPass.length < 6) { say("备份密码至少 6 位"); return null }
-        return runCatching {
-            val snapshot = settings.snapshot()
-            val presets = container.db.presetDao().observeAll().first()
-            val json = BackupManager.serialize(snapshot, presets)
-            BackupManager.encrypt(json.toByteArray(Charsets.UTF_8), backupPass.toCharArray())
-        }.onFailure { say("备份生成失败：${it.message}") }.getOrNull()
+    fun toast(message: String) {
+        Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
     }
 
-    suspend fun applyBackup(bytes: ByteArray) {
-        if (backupPass.length < 6) { say("请先填备份密码（至少 6 位）"); return }
+    suspend fun buildBytes(): ByteArray? {
+        if (backupPass.isNotBlank() && backupPass.length < 6) {
+            toast("备份密码至少 6 位；留空则不加密")
+            return null
+        }
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val json = BackupManager.serialize(
+                    settings.snapshot(),
+                    container.db.presetDao().observeAll().first(),
+                )
+                val plain = json.toByteArray(Charsets.UTF_8)
+                if (backupPass.isEmpty()) plain
+                else BackupManager.encrypt(plain, backupPass.toCharArray())
+            }
+        }
+        return result.getOrElse {
+            toast("生成备份失败：${it.message}")
+            null
+        }
+    }
+
+    suspend fun writeToDownloads(bytes: ByteArray, name: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val plain = BackupManager.decrypt(bytes, backupPass.toCharArray())
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("无法创建下载文件")
+            ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("无法写入文件")
+            val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+            ctx.contentResolver.update(uri, done, null, null)
+            Unit
+        }
+    }
+
+    suspend fun finishRestore(bytes: ByteArray, password: String) {
+        runCatching {
+            val plain = if (BackupManager.isEncrypted(bytes)) {
+                BackupManager.decrypt(bytes, password.toCharArray())
+            } else bytes
             val payload = BackupManager.parse(String(plain, Charsets.UTF_8))
             settings.restore(payload.settings)
             container.db.presetDao().clear()
             payload.presets.forEach { container.db.presetDao().upsert(it) }
-            say("已恢复 ${payload.presets.size} 条常用文本与设置")
-        }.onFailure { say("恢复失败：${it.message}") }
+            toast("恢复成功：${payload.presets.size} 条常用文本与设置")
+        }.onFailure {
+            toast("恢复失败：密码不对或文件损坏（${it.message}）")
+        }
     }
 
-    val saveLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri ->
-        val bytes = pendingBytes
-        if (uri != null && bytes != null) {
-            runCatching { ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } }
-                .onSuccess { scope.launch { say("已保存到本地") } }
-                .onFailure { scope.launch { say("保存失败：${it.message}") } }
+    suspend fun handlePicked(bytes: ByteArray) {
+        if (BackupManager.isEncrypted(bytes)) {
+            restorePass = ""
+            pendingRestore = bytes
+        } else {
+            finishRestore(bytes, "")
         }
-        pendingBytes = null
     }
-    val openLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            val bytes = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-            if (bytes != null) scope.launch { applyBackup(bytes) } else scope.launch { say("读取文件失败") }
+
+    val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) {
+            toast("已取消选择备份文件")
+            return@rememberLauncherForActivityResult
         }
+        val bytes = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        if (bytes == null) toast("读取备份文件失败") else scope.launch { handlePicked(bytes) }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionCard("备份密码") {
+        SectionCard("备份密码（可选）") {
             Text(
-                "备份文件用这个密码加密，App 不保存它；忘记就无法恢复。至少 6 位。",
+                "留空 = 明文备份；填 6 位以上 = AES-256-GCM 加密。备份密码不保存在 App，忘记后加密文件无法恢复。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedTextField(
                 value = backupPass,
                 onValueChange = { backupPass = it },
-                label = { Text("备份密码") },
+                label = { Text("备份密码（可留空）") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -117,10 +160,38 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
             )
         }
 
-        SectionCard("WebDAV 设置") {
+        SectionCard("备份到本地") {
+            Text(
+                "直接写入系统「下载」目录；文件名在这里修改，不会弹出系统重命名框。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = fileName,
+                onValueChange = { fileName = it },
+                label = { Text("文件名") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        val bytes = buildBytes() ?: return@launch
+                        val name = fileName.ifBlank { "keyferry-backup.kfb" }
+                        writeToDownloads(bytes, name).fold(
+                            onSuccess = { toast("备份成功：下载/$name") },
+                            onFailure = { toast("备份失败：${it.message}") },
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("备份到下载目录") }
+        }
+
+        SectionCard("备份到 WebDAV") {
             Text(
                 "填完整文件地址（含文件名），例如 https://dav.example.com/keyferry/backups/latest.kfb。" +
-                    "地址、账号和密码会保存在本机，并随加密备份一起导出。",
+                    "地址、账号和密码保存在本机，并随备份一起导出。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -130,47 +201,30 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
                 value = passInput, onValueChange = { passInput = it }, label = { Text("密码") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
             )
-            FilledTonalButton(
-                onClick = {
-                    scope.launch {
-                        runCatching {
-                            settings.setString("webdav_url", urlInput)
-                            settings.setString("webdav_user", userInput)
-                            settings.setString("webdav_pass", passInput)
-                        }.onSuccess { say("WebDAV 设置已保存") }.onFailure { say("保存失败：${it.message}") }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) { Text("保存 WebDAV 设置") }
-        }
-
-        SectionCard("备份") {
-            Text(
-                "备份包含全部设置（含 WiFi 与 WebDAV 凭据）和常用文本，不含日志。文件已加密，请妥善保管。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilledTonalButton(
                     onClick = {
                         scope.launch {
-                            val bytes = makeBackup()
-                            if (bytes != null) {
-                                pendingBytes = bytes
-                                saveLauncher.launch("keyferry-backup-${System.currentTimeMillis()}.kfb")
-                            }
+                            runCatching {
+                                settings.setString("webdav_url", urlInput)
+                                settings.setString("webdav_user", userInput)
+                                settings.setString("webdav_pass", passInput)
+                            }.fold(
+                                onSuccess = { toast("WebDAV 设置已保存") },
+                                onFailure = { toast("保存 WebDAV 设置失败：${it.message}") },
+                            )
                         }
                     },
                     modifier = Modifier.weight(1f),
-                ) { Text("备份到本地") }
+                ) { Text("保存设置") }
                 FilledTonalButton(
                     onClick = {
                         scope.launch {
-                            val bytes = makeBackup()
-                            if (bytes != null) {
-                                val r = BackupManager.webdavPut(urlInput, userInput, passInput, bytes)
-                                say(r.fold({ "已上传到 WebDAV" }, { "上传失败：${it.message}" }))
-                            }
+                            val bytes = buildBytes() ?: return@launch
+                            BackupManager.webdavPut(urlInput, userInput, passInput, bytes).fold(
+                                onSuccess = { toast("备份成功：已上传到 WebDAV") },
+                                onFailure = { toast("备份失败：${it.message}") },
+                            )
                         }
                     },
                     modifier = Modifier.weight(1f),
@@ -180,7 +234,7 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
 
         SectionCard("恢复") {
             Text(
-                "恢复会覆盖当前设置和全部常用文本，且不能撤销；请先做一次备份。",
+                "先选备份文件；若文件已加密，会再让你输入备份密码。恢复会覆盖当前设置和全部常用文本，不能撤销。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -192,17 +246,44 @@ fun BackupDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
                 Button(
                     onClick = {
                         scope.launch {
-                            val r = BackupManager.webdavGet(urlInput, userInput, passInput)
-                            r.fold(
-                                onSuccess = { applyBackup(it) },
-                                onFailure = { say("下载失败：${it.message}") },
+                            BackupManager.webdavGet(urlInput, userInput, passInput).fold(
+                                onSuccess = { handlePicked(it) },
+                                onFailure = { toast("下载备份失败：${it.message}") },
                             )
                         }
                     },
                     modifier = Modifier.weight(1f),
                 ) { Text("从 WebDAV 恢复") }
             }
-            Spacer(Modifier.padding(top = 2.dp))
         }
+    }
+
+    if (pendingRestore != null) {
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("此备份已加密") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("输入备份时设置的密码（不是 WebDAV 密码）。", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = restorePass,
+                        onValueChange = { restorePass = it },
+                        label = { Text("备份密码") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val bytes = pendingRestore
+                    pendingRestore = null
+                    if (bytes != null) scope.launch { finishRestore(bytes, restorePass) }
+                }) { Text("恢复") }
+            },
+            dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text("取消") } },
+        )
     }
 }
