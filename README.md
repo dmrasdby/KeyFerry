@@ -1,5 +1,7 @@
 # KeyFerry · 摆渡键盘
 
+An ESP32-S3 that types your phone's text into air-gapped Windows PCs over USB HID — no network, no drivers.
+
 ## 项目说明
 
 目标场景：在不能连接外网的 Windows 电脑中，用 ESP32-S3 作为 USB HID 键盘，手机 App 经 BLE 把文字交给设备，设备把内容逐字敲入目标机输入框，实现快速录入，全程不依赖网络与目标机侧的软件。
