@@ -1,24 +1,26 @@
 # KeyFerry R8 规则（release 启用 isMinifyEnabled 后生效）
 #
-# 改这个文件请整份看一遍再改。keep 规则是运行时正确性的必要条件，
-# 任何改动都需重新验证 release 构建与真机行为。
+# ⚠️ 改这个文件请整份看一遍再改，不要用「匹配某段文字替换」的方式 ——
+#    之前就是这么改的，锚点没匹配上却打印了成功，规则根本没写进去，
+#    白白多跑了几轮构建和真机验证。
 
 # ============================================================
 # 一、开关
 # ============================================================
 
 # 混淆：保留（防逆向的目的在这里）
-# 删代码（shrink）：打开 —— release 包经 R8 收缩，这是省体积的大头
+# 删代码（shrink）：打开 —— 这是省体积的大头，15.0 MB → 3.4 MB
 # 资源收缩：见 build.gradle.kts 的 isShrinkResources
 #
-# 优化：打开（默认）。优化与 keep 规则不冲突；Modifier.all 的覆盖实现
-#   由下面那条 keepclassmembers 保住，可正常开启。
+# 优化：打开（默认）。实测优化本身没问题 —— 之前误判成「优化导致
+#   IncompatibleClassChangeError」，实际是下面那条 Modifier.all 的
+#   覆盖实现被删了。加了 keep 之后优化可以正常开，体积 5.23 → 3.59 MB。
 
 # ============================================================
 # 二、库的「按名加载」实现（R8 看不见这些引用）
 # ============================================================
 
-# 🔴 Compose 的 ViewRootForTest 伴生对象（启动崩溃根因）
+# 🔴 Compose 的 ViewRootForTest 伴生对象（2026-12-11 真机实测崩溃根因）
 #
 # AndroidComposeView 构造器里有（Compose 1.7.6 源码第 788 行）：
 #     ViewRootForTest.onViewCreatedCallback?.invoke(this)
@@ -43,7 +45,7 @@
     public static ** Companion;
 }
 
-# 🔴 Modifier.all 的覆盖实现不能被删
+# 🔴 Modifier.all 的覆盖实现不能被删（2026-12-11 真机实测）
 #
 # androidx.compose.ui.Modifier 和 androidx.compose.ui.Modifier$Element
 # **两个接口都声明了默认方法 all(Function1)**。
@@ -59,7 +61,7 @@
 
 # 🔴 SPI（ServiceLoader）：靠 META-INF/services 里的类名字符串加载
 #
-# kotlinx-coroutines-android 提供这两个实现，
+# 实测：kotlinx-coroutines-android 提供这两个实现，
 # 删掉 AndroidDispatcherFactory 后 Dispatchers.Main 初始化失败 → 闪退。
 -keep class kotlinx.coroutines.android.AndroidDispatcherFactory { *; }
 -keep class kotlinx.coroutines.android.AndroidExceptionPreHandler { *; }

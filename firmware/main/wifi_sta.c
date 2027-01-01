@@ -18,10 +18,10 @@
 #include <string.h>
 #include <stdio.h>
 
-/* ---- WiFi 状态机 ----
+/* ---- WiFi 状态机（2026-12-10 重构）----
  *
- * 🔴 不能用 s_up / s_ota_mode / s_always_on 三个布尔量「凑」状态，
- *    存在四处组合不自洽：
+ * 🔴 原来用 s_up / s_ota_mode / s_always_on 三个布尔量「凑」状态，审查发现
+ *    四处组合不自洽：
  *      1. 常连模式在跑时切热点是空操作（s_up 已 true，wifi_sta_start 直接 return），
  *         但调用方仍记 HOTSPOT_ON 日志、app_main 仍把链路记成 HOTSPOT；
  *      2. 切回 BLE 走 wifi_sta_stop()，它清 s_up 却不清 s_always_on →
@@ -32,7 +32,7 @@
  *         置 s_always_on=true 后返回 0，但那个 server 上根本没注册 /api/ota
  *         → 常连「成功」但 /api/ota 返回 404。
  *
- * 采用单一状态枚举 + 一个「/api/ota 是否已注册」的布尔量，
+ * 现在改成单一状态枚举 + 一个「/api/ota 是否已注册」的布尔量，
  * 所有迁移只经 wifi_sta_apply_state() 一处，杜绝组合爆炸。
  *
  * 参考 ESP-IDF 官方 examples/wifi/getting_started/station 与 wifi_prov_mgr
@@ -52,7 +52,7 @@ static bool wifi_state_up(void) { return s_state != KF_WIFI_OFF; }
 /* 前向声明：维护窗口的关闭函数定义在后面（它要引用 s_state） */
 static void ota_window_close(void);
 
-/* 状态迁移的唯一入口。
+/* 状态迁移的唯一入口（2026-12-10 新增）。
  * 离开 LAN_OTA 时必须关维护窗口，否则 /api/ota 的「只有维护模式才跳过
  * 头部校验」这条规则会被残留状态绕过。 */
 static void wifi_set_state(kf_wifi_state_t st)
@@ -81,8 +81,8 @@ static esp_event_handler_instance_t s_h_ip;
 /* ---- Bearer token 鉴权：token 存在 NVS，绝不打印、绝不回读给客户端 ---- */
 static bool auth_ok(httpd_req_t *req)
 {
-    /* 🔴 设了「访问密钥」ctrl_key 后，HTTP 就认这把密钥；
-     * 没设密钥时退回 NVS 里的随机 token（等价于全 401）。 */
+    /* 一把钥匙（2026-12-12 用户要求）：设了「访问密钥」ctrl_key 后，HTTP 就认这把密钥；
+     * 没设密钥时退回原来的随机 token（谁也不知道，等价于全 401）。 */
     char key[128]; cfg_get_str(KF_CFG_CTRL_KEY, key, sizeof(key), "");
     char tok[128]; cfg_get_str(KF_CFG_TOKEN, tok, sizeof(tok), "");
     const char *expect = (key[0] != '\0') ? key : tok;
@@ -215,7 +215,7 @@ static int apply_cfg_item(const char *key, const cJSON *v)
     }
     /* 🔴 必须 static：httpd 任务栈只有 4096 字节（HTTPD_DEFAULT_CONFIG 的
      * stack_size），这里若用 4112 字节的栈数组会确定性爆栈 → 一写配置就崩。
-     * 与 ble_svc.c 的 cfg_apply 约束相同。
+     * 与 ble_svc.c 的 cfg_apply 同一个坑（那里已修，这份是复制时漏改的）。
      * HTTP 侧只有 httpd 单任务写配置，天然串行，无需加锁。 */
     static char s_strbuf[KF_CONTENT_MAX_LEN_DEFAULT + 16];
     if (item_to_str(v, s_strbuf, sizeof(s_strbuf)) != 0) { return -1; }
@@ -263,8 +263,8 @@ static const httpd_uri_t s_uris[] = {
 
 /* ---------------- 维护用：局域网 OTA（PC 与设备同网段，PC 不用切 Wi-Fi） ----------------
  *
- * 设备连到 PC 所在的局域网，PC 原地不动直接 POST（设备开热点方案
- * 要求 PC 切到设备热点，会断掉 PC 原有网络）。
+ * 设备连到 PC 所在的局域网，PC 原地不动直接 POST（对比已删除的「设备开热点」
+ * 方案：那个要求 PC 切到设备热点，会断掉 PC 原有网络）。
  * 对「不想断网」的场景（比如一边连着会话一边烧固件）这是唯一可行方案。
  *
  * 🔴 安全取舍：/api/ota **不校验 Bearer token**。原因：契约规定 token 不可回读，
@@ -273,10 +273,10 @@ static const httpd_uri_t s_uris[] = {
  *      - LAN_ALWAYS（开机常连）：长期开放，要求 X-KF-Flash 请求头。
  *    其余四个业务端点仍然强制 token。 */
 
-/* 维护窗口的自动关闭定时器。
- * 🔴 只置 true、从不置回 false 会让「几十秒窗口」形同虚设，
+/* 维护窗口的自动关闭定时器（2026-12-10 新增）。
+ * 🔴 原来只置 true、从不置回 false，导致「几十秒窗口」是假的，
  *    一旦 BLE 触发过一次，局域网内永久可裸 POST /api/ota 刷固件。
- *    必须 60 秒后自动关闭；OTA 完成/失败路径也立即关闭。 */
+ *    现在 60 秒后自动关闭；OTA 完成/失败路径也立即关闭。 */
 static esp_timer_handle_t s_ota_guard;
 
 static void ota_window_close(void);   /* 前向声明：h_ota_lan 在下面用到 */
@@ -296,12 +296,12 @@ static void ota_window_close(void)
     if (s_ota_guard) { esp_timer_stop(s_ota_guard); }
 }
 
-/* 🔴 常连模式。
+/* 🔴 常连模式（2026-12-09 新增）。
  *
- * 背景：WiFi 只在 BLE 维护命令触发时启动，会让每次烧录都要先让设备
- * 进下载模式 / 先连 BLE，且 BLE 一断就彻底没法烧。
+ * 背景：原来 WiFi 只在 BLE 维护命令触发时启动，导致「每次烧录都要先让设备
+ * 进下载模式 / 先连 BLE」——很麻烦，且 BLE 一断就彻底没法烧。
  *
- * 开机即用 NVS 里的凭据连局域网并保持，PC 直接 POST /api/ota 烧录，
+ * 现在开机就用 NVS 里的凭据连局域网并保持，PC 直接 POST /api/ota 烧录，
  * 全程不用碰设备、不用按键。
  *
  * 安全取舍：常连模式下 /api/ota 常开，局域网内任何人都能刷固件。
@@ -356,7 +356,7 @@ static esp_err_t h_ota_lan(httpd_req_t *req)
         httpd_resp_set_status(req, "409 Conflict");
         return httpd_resp_send(req, "ota busy", 8);
     }
-    /* 4KB 缓冲：1KB 时只有 101 KB/s，加大后能明显提升（WiFi 单次 TCP
+    /* 4KB 缓冲：1KB 时实测只有 101 KB/s，加大后能明显提升（WiFi 单次 TCP
      * 分段可达 1460B，4KB 让一次 recv 覆盖多个分段）。 */
     static uint8_t buf[4096];
     size_t received = 0;
@@ -419,14 +419,14 @@ int wifi_sta_start_lan_ota(const char *ssid, const char *pass)
     if (esp_wifi_set_config(WIFI_IF_STA, &wc) != ESP_OK) { return -3; }
     memset(&wc, 0, sizeof(wc));
 
-    /* 🔴 维护窗口必须有时限。
+    /* 🔴 维护窗口必须有时限（2026-12-10 修）。
      *
-     * 只置 true、全文件没有任何地方置回 false 会让「窗口只有
-     * 几十秒」的宣称与代码事实不符。后果：BLE 触发过一次 ota_lan 之后，
+     * 原来只置 true、全文件没有任何地方置回 false —— 注释宣称「窗口只有
+     * 几十秒」与代码事实不符。后果：BLE 触发过一次 ota_lan 之后，
      * h_ota_lan 里 `if (!s_ota_mode)` 的头部校验被永久跳过，
      * 局域网内任何人裸 POST /api/ota 都能刷固件（连 X-KF-Flash 都不用）。
      *
-     * 约束：60 秒后自动关闭。OTA 完成/失败也会立即关闭（见 h_ota_lan）。 */
+     * 现在：60 秒后自动关闭。OTA 完成/失败也会立即关闭（见 h_ota_lan）。 */
     if (!s_ota_guard) {
         const esp_timer_create_args_t ta = {
             .callback = ota_window_close_cb,
@@ -451,10 +451,10 @@ int wifi_sta_start_lan_ota(const char *ssid, const char *pass)
     s_state = KF_WIFI_LAN_OTA;
     esp_wifi_connect();
 
-    /* 🔴 不在这里生成 token。
+    /* 🔴 不在这里生成 token（2026-12-10 修）。
      *
-     * 每次 BLE 维护命令都调 gen_token() 轮换 token 会让已配对的 App
-     * 手里的 token 立即失效 —— 表现为「刷过一次固件后全 401」。
+     * 原来每次 BLE 维护命令都调 gen_token() 轮换 token，导致已配对的 App
+     * 手里的 token 立即失效 —— 表现为「之前好好的，刷过一次固件后全 401」。
      * 契约规定 token 只在配网成功时生成一次，见 wifi_sta_provision()。 */
 
     if (!s_server) {
@@ -479,9 +479,9 @@ int wifi_sta_start_lan_ota(const char *ssid, const char *pass)
 
 /* ---- WiFi 事件：只记事件码，绝不打印 SSID / IP / 凭据 ---- */
 
-/* 断线重连计数与退避。
+/* 断线重连计数与退避（2026-12-10 新增）。
  *
- * 🔴 DISCONNECTED 只记日志、不重连时， 路由器重启、DHCP 续约、
+ * 🔴 原来 DISCONNECTED 只记日志、不重连 —— 路由器重启、DHCP 续约、
  *    信号抖动任意一次都会让 WiFi 永久掉线直到设备重启。
  *    而「开机常连、免按键烧录」的前提就是它一直在网，
  *    掉线后用户既没有按键也没有别的入口，只能拔电。
@@ -599,16 +599,16 @@ int wifi_sta_provision(const char *ssid, const char *pass)
     if (a == 0 && b == 0) {
         /* token 写入结果不进日志（避免暴露任何与凭据相关的状态细节） */
         (void)gen_token();
-        /* 🔴 存完凭据必须**重新连网**，不能只在没连时连。
+        /* 🔴 存完凭据必须**重新连网**，不能只在没连时连（2026-12-11 修）。
          *
-         * `if (!wifi_state_up())` 不可用：wifi_state_up() 只看
-         * s_state != KF_WIFI_OFF，**常连模式一直为真**。
+         * 原来这里写的是 `if (!wifi_state_up())` —— 意思是「已经连着就不管」。
+         * 但 wifi_state_up() 只看 s_state != KF_WIFI_OFF，**常连模式一直为真**。
          * 后果：设备已经连着某个 WiFi 时，用户改了 SSID/密码，凭据存进 NVS
          * 了、日志也记了 WIFI_CRED_OK，但设备**继续连着旧网络**，新凭据不生效。
          * 表现为「App 显示配网成功，设备 IP 还是旧的」。
          *
-         * 因此无论当前是否在连，都强制重连一次：
-         * wifi_sta_force_reconnect() 按新凭据重新关联。 */
+         * 现在无论当前是否在连，都强制走一次重启连接：
+         * wifi_sta_force_reconnect() 会先停再起，按新凭据连。 */
         wifi_sta_force_reconnect();
     }
 #endif
@@ -619,10 +619,10 @@ int wifi_sta_provision(const char *ssid, const char *pass)
 
 void wifi_sta_start(void)
 {
-    /* 🔴 已在跑就先停。
-     * `if (s_up) return;` 会让「常连模式在跑时切热点」变成空操作 ——
+    /* 🔴 已在跑就先停（2026-12-10 修）。
+     * 原来 `if (s_up) return;` 会让「常连模式在跑时切热点」变成空操作 ——
      * 调用方仍记 HOTSPOT_ON、app_main 仍把链路记成 HOTSPOT，但实际什么都没变。
-     * 必须显式停掉再以热点模式重启，保证状态与事实一致。 */
+     * 现在显式停掉再以热点模式重启，保证状态与事实一致。 */
     if (wifi_state_up()) { wifi_sta_stop(); }
 #ifndef KEYFERRY_HOST_TEST
     char ssid[64] = { 0 }, pass[64] = { 0 };
@@ -660,7 +660,7 @@ void wifi_sta_start(void)
         s_ota_registered = false;
         note_fail(KF_ERR_UNKNOWN);
     }
-/* 🔴 mDNS 已移除：主动向整个局域网广播设备名 + 固件版本，
+/* 🔴 mDNS 已移除（2026-12-10）：主动向整个局域网广播设备名 + 固件版本，
  * 对「尽量低调」的摆渡设备是净负面；PC 工具本来就靠 BLE STATUS 的 ip 字段
  * 拿地址（见 kf_ota_lan.py），mDNS 纯冗余。省约 20KB flash + 4KB 任务栈。 */
 #endif
@@ -680,10 +680,10 @@ void wifi_sta_stop(void)
         esp_wifi_stop();
     }
 #endif
-    /* 🔴 状态与「常连标志」「维护窗口」必须一起清。
-     * 只清 s_up 会导致：切回 BLE 后 s_always_on 仍为 true（语义上
+    /* 🔴 状态与「常连标志」「维护窗口」必须一起清（2026-12-10 修）。
+     * 原来只清 s_up，导致：切回 BLE 后 s_always_on 仍为 true（语义上
      * 「常连还在」但 server 已停）、s_ota_mode 仍为 true（重新 start 后
-     * 没注册 /api/ota 却跳过头部校验）。统一由枚举表达，一次性清干净。 */
+     * 没注册 /api/ota 却跳过头部校验）。现在统一由枚举表达，一次性清干净。 */
     wifi_set_state(KF_WIFI_OFF);
     logbuf_append(KF_LV_I, KF_EVT_HOTSPOT_OFF, KF_LINK_HOTSPOT,
                   0, 0, 0, 0, 0);
@@ -714,22 +714,39 @@ bool wifi_sta_is_up(void) { return wifi_state_up(); }
  */
 void wifi_sta_force_reconnect(void)
 {
-    /* 🔴 配网回调属于 BLE 上下文，只做最小动作（写 NVS + set_config + connect）：
-     *    wifi_sta_stop() 会 httpd_stop + esp_wifi_stop + 清状态，
-     *    start_always_on() 又要重建 netif / event group / httpd，
-     *    整套在 NimBLE host 任务（栈 4096）里耗时数百毫秒，会饿死 BLE 栈，
-     *    表现为设备广播还在但 connect 一直超时。
-     *    因此这里不动 server、不动 netif、不动状态机；凭据已在 NVS 里
-     *    （wifi_sta_provision 前两行写入）。
+    /* 🔴 配网后重连（2026-12-11 重写）。
+     *
+     * 第一版写的是「wifi_sta_stop() + start_always_on()」，实测有问题：
+     * wifi_sta_stop() 会 httpd_stop + esp_wifi_stop + 清状态，然后 start
+     * 又要重建 netif/server/事件组。在 BLE 回调上下文里跑这一整套，
+     * 耗时数百毫秒且期间 WiFi 任务反复创建销毁 —— 实测导致 BLE 连接
+     * 被占满后连不上（设备广播还在，但 connect 一直超时）。
+     *
+     * 现在改成最小动作：只把新凭据灌进 driver 再重新关联，不动 server、
+     * 不动 netif、不动状态机。凭据已经在 NVS 里（wifi_sta_provision
+     * 前两行写的），这里只需让 esp_wifi 用新配置重新连。
      *
      * 🔴 必须先 esp_wifi_set_config 把新凭据灌进 driver，
      *    否则 esp_wifi_connect() 还是用旧的。
      * 🔴 必须先 esp_wifi_disconnect：已连接状态下 esp_wifi_connect()
      *    直接返回 ESP_ERR_WIFI_CONN，等于没重连。
      *
-     * 🔴 不存在的 SSID 会让 WiFi 进入无限重试（每轮占内存与事件队列），
-     *    叠加上述阻塞后 BLE 广播仍在但 connect 永远超时，只能物理复位恢复。
-     *    配网验证须使用真实存在的 SSID。 */
+     * 我在这个函数里先后踩了两个坑，都是「在 BLE 回调里做重活」：
+     *
+     * 坑 1：调 wifi_sta_stop() + wifi_sta_start_always_on()。
+     *   stop 会 httpd_stop + esp_wifi_stop + 清状态，start 要重建
+     *   netif / event group / httpd。整套在 NimBLE host 任务（栈 4096）
+     *   里跑数百毫秒，把 BLE 栈饿死。
+     *
+     * 坑 2：用不存在的 SSID 反复测试配网。
+     *   WiFi 进入无限重试（每轮都占内存与事件队列），
+     *   叠加坑 1 的阻塞，最终 BLE 广播还在但 connect 永远超时。
+     *   现场表现：U 盘正常、主循环正常、扫描能看到设备，
+     *   就是连不上 —— 只能物理复位恢复。
+     *
+     * ⇒ 结论：配网回调里**只做最小动作**（写 NVS + set_config + connect），
+     *   任何「停服务 / 重建 / 等待」都不能放进来。
+     * ⇒ 测试配网时用**真实存在**的 SSID，不要用假 SSID 试。 */
     if (!s_wifi_inited) {
         /* WiFi 从没起来过：走完整启动路径 */
         (void)wifi_sta_start_always_on();
@@ -762,12 +779,12 @@ void wifi_sta_force_reconnect(void)
 
 int wifi_sta_start_always_on(void)
 {
-    /* 🔴 已在目标状态就直接返回。
-      * `if (s_up) { s_always_on = true; return 0; }` 不可用：若 s_up 是
-      * 热点模式设的，那个 server 上根本没注册 /api/ota，却报告「常连已启动」，
-      * 结果 /api/ota 返回 404。必须按状态判断，不是目标状态就重启。
+    /* 🔴 已在目标状态就直接返回（2026-12-10 修）。
+     * 原来写 `if (s_up) { s_always_on = true; return 0; }` —— 若 s_up 是
+     * 热点模式设的，那个 server 上根本没注册 /api/ota，却报告「常连已启动」，
+     * 结果 /api/ota 返回 404。现在按状态判断，不是目标状态就重启。
      *
-     * 🔴 约束：从「配网」路径调用时**不能**在这里提前返回。
+     * 🔴 2026-12-11 补充：从「配网」路径调用时**不能**在这里提前返回。
      * 用户改了 SSID/密码，状态虽然还是 LAN_ALWAYS，但凭据已经变了，
      * 必须重新按新凭据连接。用 s_reconnect 标志区分两种调用场景：
      *   - 开机 / 切链路：已在目标状态就跳过（避免无谓重连）

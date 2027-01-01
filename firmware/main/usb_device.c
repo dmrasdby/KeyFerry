@@ -117,7 +117,7 @@ static void usb_install_driver(const uint8_t *desc)
 
 /* USB 配置模式存 NVS（namespace "keyferry"，key "usb_msc"）：0=HID+CDC（默认），1=HID+MSC(U盘)。
  * 🔴 切换模式用「写 NVS + 重启」，开机静态选择描述符（不做运行时 uninstall/reinstall——
- *    动态重装后复合设备 Code 10 无法启动；静态枚举可靠）。 */
+ *    实测动态重装后复合设备 Code 10 无法启动；静态枚举与旧版一致、可靠）。 */
 static bool kf_usb_mode_msc(void)
 {
     nvs_handle_t h; uint8_t v = 0;
@@ -163,14 +163,14 @@ void usb_device_init(void)
     ESP_LOGI(TAG, "USB 已安装：%s", msc ? "HID+MSC(U盘)" : "HID+CDC(串口)");
 }
 
-/* 等 HID IN 端点空闲再发报告。
+/* 等 HID IN 端点空闲再发报告（2026-12-10 修「末尾丢字」）。
  *
  * 🔴 为什么必须等：
  *   tud_hid_n_report() 内部第一步是 usbd_edpt_claim()，端点处于 BUSY 时
  *   直接返回 false，**这份报告就被静默丢弃，没有任何重试**。
  *   而返回 true 也只代表"已入队"，不代表主机收到了。
  *
- *   固定延时猜主机何时轮询不可靠（按下后 8ms、松开后 15ms）：
+ *   原来用固定延时猜主机何时轮询（按下后 8ms、松开后 15ms），
  *   但 HID 端点的 bInterval 是 10ms（见 s_cfg_desc 的 TUD_HID_INOUT_DESCRIPTOR），
  *   8ms 时端点大概率还没被轮询过、仍 BUSY → 松开报告被丢。
  *   中间字符丢了能靠下一个字符的 press 报告隐式释放兜底，
@@ -189,7 +189,7 @@ static bool hid_wait_ready(uint32_t timeout_ms)
     return true;
 }
 
-/* 等最后一份报告真正发出去。
+/* 等最后一份报告真正发出去（2026-12-10 新增）。
  *
  * 用途：键序任务收尾时调用，确保最后一个字符的报告已被主机取走，
  * 再去做 logbuf 的 flash 写 / BLE Notify —— 那些操作可能冻结 tud_task
@@ -253,13 +253,13 @@ int usb_device_send_key(uint8_t mod, uint8_t kc)
      * TinyUSB 会自己把它拼到前面；这里若再放一个 1，
      * 主机会把 report[0] 当成 modifier 字节 → 整个 8 字节报告错位，
      * 表现为「固件报告按键成功、主机完全没反应」。
-     * 现象：键序跑完 nfail=0，但记事本一个字都没进。 */
+     * 真机 2026-12-08 踩到：键序跑完 nfail=0，但记事本一个字都没进。 */
     uint8_t report[8] = { mod, 0, kc, 0, 0, 0, 0, 0 };  /* 8 字节键盘报告 */
 
     /* 按下：重试直到主机端点**真正接收**这个报告（最多 ~300ms）。
-     * 🔴 只 try 一次 hid_wait_ready(50) 就发时，端点忙会让 tud_hid_n_report 返回
-      *    false → 报告直接丢，表现为「随机丢字」（A B\nC 只出 AB，
-      *    状态计数 fail=5 但 A/B/C 部分出现）。必须「发不出去就小睡再发」直到成功。 */
+     * 🔴 原实现只 try 一次 hid_wait_ready(50) 就发，端点忙时 tud_hid_n_report 返回
+     *    false → 报告直接丢，表现为「随机丢字」（2026-12-12 真机：A B\nC 只出 AB，
+     *    状态计数 fail=5 但 A/B/C 部分出现）。改为「发不出去就小睡再发」直到成功。 */
     bool ok = false;
     for (int t = 0; t < 60; ++t) {
         if (tud_hid_n_report(0, 1, report, sizeof(report))) { ok = true; break; }
@@ -295,15 +295,15 @@ static int8_t clamp_i8(int16_t v)
 int usb_device_send_mouse(int16_t x, int16_t y, uint8_t buttons)
 {
     if (!tud_ready()) { return -1; }
-    /* 🔴 改用 TinyUSB 官方 API 并发满 5 字节。
+    /* 🔴 改用 TinyUSB 官方 API 并发满 5 字节（2026-12-10 修）。
      *
-     * 手拼 4 字节 { buttons, x, y, 0 }，但 TUD_HID_REPORT_DESC_MOUSE
+     * 原来手拼 4 字节 { buttons, x, y, 0 }，但 TUD_HID_REPORT_DESC_MOUSE
      * 声明的是 buttons(1) + X(1) + Y(1) + wheel(1) + pan(1) = **5 字节**。
      * HID 报告是定长（HID 1.11 §6.2.2），短报告属畸形 —— Windows 通常补零
      * 容忍，但不同主机行为不一，且会掩盖真实问题。
      *
      * tud_hid_n_mouse_report() 内部按 hid_mouse_report_t 发 5 字节，是正确的。
-     * 同时把 x/y 钳位：(uint8_t)x 直接截断会让x=300 变 44、x=-200 变 56
+     * 同时把 x/y 钳位：原来 (uint8_t)x 直接截断，x=300 变 44、x=-200 变 56
      * （反向跳动）。 */
     if (!tud_hid_n_ready(0)) { return -1; }
     return tud_hid_n_mouse_report(0, 2, buttons, clamp_i8(x), clamp_i8(y), 0, 0)
@@ -363,13 +363,13 @@ void tud_sof_cb(uint32_t frame_count)
     usb_device_set_usb_state(KF_USB_ACTIVE);
 }
 
-/* ---- 键盘 LED 状态 ----
+/* ---- 键盘 LED 状态（2026-12-09 新增）----
  *
  * 主机通过 HID OUTPUT report 下发 LED 状态，TinyUSB 会调
  * tud_hid_set_report_cb。固件在这里记录，供键序引擎补偿大小写。
  *
  * 🔴 为什么必须补偿：发「Shift+字母」得到大写还是小写，取决于主机
- *    CapsLock 状态。CapsLock 打开时，固件发 Shift+字母会得到小写、
+ *    CapsLock 状态。用户开着 CapsLock 时，我们发 Shift+字母会得到小写、
  *    发裸字母会得到大写 —— 大小写整个反掉。
  *
  * 开机时主机还没下发过 LED 状态，默认按关闭处理（绝大多数场景）。 */

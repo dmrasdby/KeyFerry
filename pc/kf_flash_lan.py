@@ -5,7 +5,7 @@
       再直接 POST 固件（绕过系统代理），设备写完自动重启。
 
 用法：
-  python kf_flash_lan.py                 # 自动发现 + 刷 build/keyferry.bin
+  python kf_flash_lan.py                 # 自动发现 + 刷 firmware/prebuilt/keyferry.bin
   python kf_flash_lan.py --ip <device-ip> --fw path.bin
 """
 import sys, time, argparse, urllib.request, urllib.error, socket, ipaddress
@@ -14,7 +14,7 @@ from pathlib import Path
 
 HDRS = {"X-KF-Flash": "keyferry-ota"}
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # 绕过系统代理
-DEFAULT_FW = Path("build/keyferry.bin")
+DEFAULT_FW = Path(__file__).resolve().parent.parent / "firmware" / "prebuilt" / "keyferry.bin"
 
 
 def _get(path, ip, data=None, headers=None, timeout=1.0):

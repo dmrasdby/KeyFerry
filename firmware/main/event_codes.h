@@ -24,13 +24,14 @@
 #define KF_EVT_BLE_PAIR_DISP         2009  /* 配对进入 Passkey 流程 */
 /* ---- 键序 3000~3099 ---- */
 #define KF_EVT_KEYSEQ_EXPAND         3010  /* 模板展开结果：a1=步数, a2=rc, len=待敲字节数 */
-/* 键序任务的输入诊断。
- * 🔴 与 3010 分开：三处都写 3010 时，排查「展开只有 1 步」无法定位来源。
+/* 键序任务的输入诊断（2026-12-10 新增）。
+ * 🔴 与 3010 分开：原来三处都写 3010，排查「展开只有 1 步」时
+ * 分不清是哪一条，误导过一次。
  * a1=tpl 长度, a2=rc, seq=tpl 字节数, ms=mode[0], len=profile[0] */
 #define KF_EVT_KEYSEQ_INPUT          3011
 /* 键序收尾：a1=nfail（按键上报失败次数），a2=0xFFFF 标记 */
 #define KF_EVT_KEYSEQ_NFAIL          3012
-/* BLE 写入诊断：seq=实际拷贝字节数, len=mbuf 总长, a1=特征号
+/* BLE 写入诊断：seq=实际拷贝字节数, len=mbuf 总长, a1=特征号（2026-12-10）
  * 🔴 独立于 3000（transport 内部收帧）：排查「发了新帧但 U 盘没变」时，
  * 需要区分「BLE 层收到多少」与「transport 层收到多少」。 */
 #define KF_EVT_BLE_WRITE_IN          3013
@@ -71,8 +72,8 @@
 #define KF_EVT_OTA_OK                7001  /* OTA 成功 */
 #define KF_EVT_OTA_FAIL              7002  /* OTA 失败 */
 #define KF_EVT_OTA_ROLLBACK          7003  /* OTA 回滚 */
-/* 7004 / 7005 对应「WiFi 烧录热点已启动 / 有客户端连上」，
- * ota_ap（热点烧录）移除后作废，编号保留不复用。 */
+/* 7004 / 7005 原为「WiFi 烧录热点已启动 / 有客户端连上」，
+ * 2026-12-10 删除 ota_ap（热点烧录）后作废，编号保留不复用。 */
 #define KF_EVT_OTA_LAN_ON            7006  /* 局域网 OTA 模式已启动（维护用） */
 
 /* ---- §6 事件码：权限 / 通用 ---- */

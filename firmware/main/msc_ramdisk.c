@@ -1,7 +1,7 @@
 /* 片内 SRAM FAT12 镜像，卷标 KEYFERRY。根目录三个只读文件：
- *   KF.txt          —— 最近一次送入的文本（U盘模式给 kf_watch 粘贴用）
- *   KFWATCH.BAT     —— U盘监听脚本启动器（引用 KFWATCH.PS1）
- *   KFWATCH.PS1     —— U盘监听脚本（原始扇区读 KF.txt → 剪贴板 → Ctrl+V）
+ *   KF.txt          —— 最近一次送入的文本（U盘模式给 KF-UFD 粘贴用）
+ *   KF-UFD.BAT      —— U盘监听脚本启动器（引用 KF-UFD.PS1）
+ *   KF-UFD.PS1      —— U盘监听脚本（原始扇区读 KF.txt → 剪贴板 → Ctrl+V）
  * 把 PC 脚本随盘带出，允许U盘的机器可直接拷出使用。
  *
  * 🔴 为什么没用 esp_tinyusb 的 storage 封装：它只支持 SPI Flash / SD MMC 媒介，
@@ -12,8 +12,8 @@
  * 数据区按簇号连续映射：cluster c → LBA(5 + c-2)。
  * 布局（各文件固定不互相覆盖）：
  *   KF.txt        簇 2 起，最多 34 簇（17408B）
- *   KFWATCH.BAT   簇 40（1 簇）
- *   KFWATCH.PS1   簇 41 起（按长度占若干簇，示例 6 簇）
+ *   KF-UFD.BAT    簇 40（1 簇）
+ *   KF-UFD.PS1    簇 41 起（按长度占若干簇，示例 6 簇）
  */
 
 #include "msc_ramdisk.h"
@@ -142,8 +142,8 @@ static void rebuild_root_and_chain(uint32_t kf_size)
     memcpy(root + 0, "KEYFERRY   ", 11);
     root[11] = 0x08;
     put_entry(root + 32, "KF      TXT", 0x01, KF_FILE_CLUSTER, kf_size);
-    put_entry(root + 64, "KFU     BAT", 0x01, KF_BAT_CLUSTER, KF_WATCH_BAT_LEN);
-    put_entry(root + 96, "KFU     PS1", 0x01, KF_PS1_CLUSTER, KF_WATCH_PS1_LEN);
+    put_entry(root + 64, "KF-UFD  BAT", 0x01, KF_BAT_CLUSTER, KF_WATCH_BAT_LEN);
+    put_entry(root + 96, "KF-UFD  PS1", 0x01, KF_PS1_CLUSTER, KF_WATCH_PS1_LEN);
 }
 
 void msc_ramdisk_init(void)

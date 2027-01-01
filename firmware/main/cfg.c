@@ -16,14 +16,14 @@
 static nvs_handle_t s_ns;
 static bool s_open;
 
-/* 档位编号迁移。
+/* 档位编号迁移（2026-12-11 两次重排）。
 
  * 🔴 为什么必须做：
- *   档位编号经历过两次重排，老配置里存的值在新固件里含义不同。
+ *   档位编号改过两次，老配置里存的值在新固件里含义不同。
  *   不做迁移的话会出现**静默失效**：用户只看到「设备坏了」。
  *
- *   重排一（v0.9.17）：P3 空位填上，旧 P4(热键)→P3、旧 P5(UART)→P4
- *   重排二（删除 UART）：旧 P4(UART)→P3、旧 P5(纯键盘)→P4
+ *   第一次重排（v0.9.17）：P3 空位填上，旧 P4(热键)→P3、旧 P5(UART)→P4
+ *   第二次重排（删除 UART）：旧 P4(UART)→P3、旧 P5(纯键盘)→P4
  *
  * 当前映射（schema 1 → 2）：
  *   P1 → P1（不变）
@@ -102,11 +102,11 @@ int cfg_get_str(const char *key, char *out, size_t cap, const char *def)
     }
     /* 先探测实际长度，再决定怎么读。
      *
-     * 🔴 nvs_get_str() 的截断语义：
+     * 🔴 这里有个反直觉的坑（2026-12-10 修）：
      *    nvs_get_str() 在 *length < 实际长度时**不会截断**，
      *    而是返回 ESP_ERR_NVS_INVALID_LENGTH 并把值整个丢弃。
-      *    因此 `n = min(need, cap); nvs_get_str(..., &n)` 在超长时
-      *    必然失败 → 静默回退默认值，无法「按 cap-1 截断」。
+     *    所以原写法 `n = min(need, cap); nvs_get_str(..., &n)` 在超长时
+     *    必然失败 → 静默回退默认值，注释声称的「按 cap-1 截断」根本没发生。
      *    后果：用户存了 300 字节的模板，读的时候静默变回默认模板，
      *    而 App 侧看到「设置写成功」，极难排查。
      *
@@ -126,7 +126,7 @@ int cfg_get_str(const char *key, char *out, size_t cap, const char *def)
         return 0;
     }
     /* 超长：读进临时缓冲再截断。这个路径很少走（配置值本来就该在上限内），
-     * 用 malloc 而不是栈数组，避免 httpd 任务 4096 字节栈溢出。 */
+     * 用 malloc 而不是栈数组，避免又踩 httpd 任务 4096 字节栈的坑。 */
     char *tmp = (char *)malloc(need);
     if (!tmp) {
         if (def) { snprintf(out, cap, "%s", def); }

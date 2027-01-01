@@ -7,7 +7,7 @@
 #include <stdatomic.h>   /* s_busy / s_cancel 用 atomic_bool（多任务共享，volatile 不保证原子性） */
 
 /* 🔴 transport.h 必须在这里就引入：下面的模板展开逻辑（{payload} 分支）
- * 会用到 transport_ready_payload()，声明需放在文件前半段（通用区）。
+ * 会用到 transport_ready_payload()。之前放在文件后半段（固件专属区），
  * 导致纯逻辑区编译时看不到声明，报 implicit declaration。 */
 /* ==================== 纯逻辑：平台无关，固件与 test/host 单测共用 ==================== */
 
@@ -89,7 +89,7 @@ bool kf_parse_combo(const char *tok, uint8_t *out_mod, uint8_t *out_key)
         mod |= m;
     }
     /* 🔴 单个修饰键（如 `Shift`）表示「单独按一下这个修饰键」。
-     * 用途：切换输入法中英文状态。
+     * 用途：切换输入法中英文状态（2026-12-09 新增）。
      *
      * 为什么需要：目标机只装了中文输入法时，HID 敲的英文字母会被 IME
      * 当拼音吃掉（`-c "gc` → `吃"刚才`），整条命令失效。
@@ -153,10 +153,10 @@ uint8_t kf_ascii_to_hid(char c, uint8_t *out_mod)
 
 /* 档位 → 实际要敲的命令。
  *
- * 约束：
- *   1. 旧 P3 与 P1 完全相同，不在当前档位中；现 P3 是热键档
- *   2. P2 的盘符运行时可配（{drive} 占位符）
- *   3. UART 档不可用（前提自相矛盾）；纯键盘档为 P4
+ * 2026-12-11 改动：
+ *   1. 删除旧 P3（它和 P1 完全相同，纯粹是历史遗留）；现 P3 是热键档
+ *   2. P2 的盘符改成运行时可配（{drive} 占位符）
+ *   3. 删除 UART 档（前提自相矛盾）；纯键盘 P5 → P4
  *
  * 🔴 {drive} 替换为什么用 static 缓冲区：
  *   返回值会被 expand_append_text() 立刻 memcpy 进 textbuf，
@@ -167,13 +167,13 @@ uint8_t kf_ascii_to_hid(char c, uint8_t *out_mod)
 const char *kf_profile_cmd(const char *profile)
 {
     (void)profile;
-    /* 「敲命令摆渡」档位（CMD安装 / CMD盘符 / Helper运行）不在当前实现中，
-     * 仅支持「直接输入」（GBK/VUC/UNICODE），模板一律是
+    /* 三种「敲命令摆渡」档位（CMD安装 / CMD盘符 / Helper运行）已整体删除，
+     * 现在只剩「直接输入」（GBK/VUC/UNICODE），模板一律是
      * `W400|{payload_direct}`，不含 {profile_cmd}。
      *
      * 返回空串（不是 NULL）：空串在 kf_keyseq_expand 里表示「该段替换为空」，
      * 而 NULL 会让调用方跳过整段，两者行为不同。保留函数是为了让展开逻辑与
-     * host 单测无需改动。 */
+     * host 单测无需大改。 */
     return "";
 }
 
@@ -183,8 +183,8 @@ static int expand_append_text(kf_step_t *steps, int max_steps, int *ns,
                               const char *s)
 {
     if (!s || s[0] == '\0') return 0;  /* 空串 = 该段替换为空，不产生 step */
-     /* 🔴 这里不能用 strlen 处理模式 B 的 payload：它是不带 NUL 的字节数组，
-      * strlen 会越界读。本函数只接受已由调用方保证 NUL 结尾的 C 串。 */
+    /* 🔴 不再用 strlen：模式 B 的 payload 是不带 NUL 的字节数组，strlen 会越界读
+     *（2026-12-08 审查）。这里只接受已由调用方保证 NUL 结尾的 C 串。 */
     size_t l = strlen(s);
     if (*ns >= max_steps) return -1;
     if (*tw + l > textbuf_size || l > 0xFFFFu) return -2;
@@ -370,7 +370,7 @@ int keyseq_send_ascii(const char *s, size_t n)
 {
     if (!s) return 0;
     uint32_t delay = cfg_get_u32(KF_CFG_KEY_DELAY, KF_DEFAULT_KEY_DELAY_MS);
-    /* 🔴 CapsLock 补偿。
+    /* 🔴 CapsLock 补偿（2026-12-09 新增）。
      *
      * HID 键盘发「Shift+字母」得到大写还是小写，取决于主机 CapsLock：
      *   CapsLock 关：Shift+字母 → 大写，裸字母 → 小写（正常）
@@ -397,7 +397,7 @@ int keyseq_send_ascii(const char *s, size_t n)
         if (kc == 0) continue;   /* 不支持的字节跳过，不静默改写内容语义 */
         /* usb_device_send_key 内部已经是「按下 → 等 8ms → 松开 → 再等 4ms」的完整周期，
          * 🔴 不要再补一次 usb_device_send_key(0,0)：那样每字符会多一个空报告，
-         * 在 USB 供电吃紧时更容易触发主机重枚举（供电不足时掉线）。 */
+         * 在 USB 供电吃紧时更容易触发主机重枚举（真机 2026-12-08 实测掉线）。 */
         if (usb_device_send_key(mod, kc) != 0) { nfail++; }
         vTaskDelay(pdMS_TO_TICKS(delay));
     }
@@ -412,7 +412,7 @@ int keyseq_send_ascii(const char *s, size_t n)
  *
  * 🔴 三个硬前提，缺一不可：
  *   1. NumLock 必须开。关着时小键盘发的是方向键，Alt 码完全不生效。
- *      主机通过 HID OUTPUT 报告下发 LED 状态，固件据此校正。
+ *      主机通过 HID OUTPUT 报告下发 LED 状态，我们据此校正。
  *   2. 必须发**小键盘**扫描码（0x59-0x61 / 0x62），主键盘上排数字无效。
  *   3. 目标程序必须支持 Alt 码。记事本/Word/多数原生程序支持；
  *      部分 Electron / 游戏 / 自绘控件不支持 —— 这是 Windows 侧的限制，
@@ -486,12 +486,12 @@ static int keyseq_send_direct(const char *s, size_t n, uint32_t key_delay)
  * 一条 P2 档键序约 90 个字符 × (15ms 间隔 + 8ms 按下/松开) ≈ 2 秒，
  * 若在 NimBLE host 任务（栈 4096、同时还要收发 ATT 包）里同步跑，
  * 会卡住协议栈 → 手机侧表现为「发了 go 就没响应 / 连接超时」。
- * 该现象与 USB 供电裕量相关。 */
+ * 真机实测（2026-12-08）确认过这个现象。 */
 static void keyseq_task(void *arg)
 {
     (void)arg;
 
-    /* 🔴 记下本任务要处理的是哪一帧。
+    /* 🔴 记下本任务要处理的是哪一帧（2026-12-10 新增）。
      * 键序执行期间（模式 B 敲 4KB 约 155 秒）App 可能发来新帧，
      * 收尾时必须用这个 seq 做「比较后清除」，否则会把新帧的 READY 清掉。 */
     const uint32_t my_seq = transport_ready_seq();
@@ -504,8 +504,8 @@ static void keyseq_task(void *arg)
 
 
 
-    /* 诊断：确认任务里读到的模板/模式/档位。
-     * 🔴 用独立事件码 3011：与「展开结果」共用 3010 时，
+    /* 诊断：确认任务里读到的模板/模式/档位（2026-12-10 加）。
+     * 🔴 用独立事件码 3011：原来和「展开结果」共用 3010，
      *    排查「展开只有 1 步」时分不清是哪一条。
      * a1=tpl 长度，ms=mode[0] 码点，len=profile[0] 码点。
      * 只记元数据，绝不记模板内容。 */
@@ -568,7 +568,7 @@ static void keyseq_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(key_delay));
             /* 🔴 不补 usb_device_send_key(0,0)：usb_device_send_key 内部已经
              * 发过松开报告，再补一次会让每字符多一个空报告，USB 供电吃紧时
-             * 更容易触发主机重枚举（供电不足时掉线）。 */
+             * 更容易触发主机重枚举（真机 2026-12-08 实测掉线）。 */
         } else if (st->kind == KF_STEP_TEXT) {
             nfail += keyseq_send_ascii(s_textbuf + st->text_off, st->text_len);
         } else if (st->kind == KF_STEP_DIRECT) {
@@ -578,10 +578,10 @@ static void keyseq_task(void *arg)
                           transport_ready_seq(), 0, 0, i, 0);
         }
     }
-    /* 🔴 收尾前必须等最后一份 HID 报告真正被主机取走。
+    /* 🔴 收尾前必须等最后一份 HID 报告真正被主机取走（2026-12-10 修「末尾丢字」）。
      *
      * 原因：tud_hid_n_report() 返回 true 只代表「已入队」，不代表主机收到了。
-     * 紧接着做 logbuf_append()（可能触发 4KB flash 擦除，S3 上擦除期间
+     * 原来紧接着就做 logbuf_append()（可能触发 4KB flash 擦除，S3 上擦除期间
      * flash cache 冻结、tud_task 完全停摆数十毫秒），以及 BLE Notify。
      * 在这段冻结窗口里，若主机侧发生任何 USB 事件（复位/重枚举），
      * 已入队的最后一份报告会被清掉 —— 表现为「末尾偶发少一个字」。
@@ -618,16 +618,16 @@ int keyseq_go(void)
                       0, 0, 0, KF_ERR_NOT_READY, 0);
         return KF_ERR_NOT_READY;   /* 只有 READY 态允许触发，防止打开旧内容（契约 §1） */
     }
-    /* 🔴 「检查 + 置位」必须原子。
+    /* 🔴 「检查 + 置位」必须原子（2026-12-10 修）。
      *
-     * `if (s_busy) return BUSY; s_busy = true;` 是典型的
+     * 原来写的是 `if (s_busy) return BUSY; s_busy = true;` —— 这是典型的
      * TOCTOU 竞态：两个上下文（NimBLE host 任务、未来的 GPIO 扫描任务）
      * 可以同时通过检查，各自 xTaskCreate 一个 keyseq_task，
      * 两个任务共用同一份 s_steps / s_textbuf / tmp_payload，
      * 后一个的模板展开会在前一个正在逐字发送时把它覆盖 → 输出截断或串台。
      *
-     * 用 C11 原子 CAS 把两步合成一步。s_busy 必须是 atomic_bool
-     * （volatile 只防编译器优化，不保证原子性）。 */
+     * 用 C11 原子 CAS 把两步合成一步。s_busy 也从 volatile bool 改成
+     * atomic_bool（volatile 只防编译器优化，不保证原子性）。 */
     bool expected = false;
     if (!atomic_compare_exchange_strong(&s_busy, &expected, true)) {
         return KF_ERR_KEYSEQ_BUSY;
@@ -648,3 +648,4 @@ int keyseq_go(void)
 }
 
 #endif /* KEYFERRY_HOST_TEST */
+

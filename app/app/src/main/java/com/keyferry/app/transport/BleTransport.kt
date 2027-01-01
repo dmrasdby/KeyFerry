@@ -30,12 +30,12 @@ import kotlin.coroutines.resume
  * BLE 链路：原生 BluetoothGatt，不引第三方库。
  * UUID 逐字取自协议规范 §2（服务 0000，特征 0001~0008）。
  *
- * 连接可靠性约束：
+ * v0.9.3 修复（真机审查 P0）：
  * - connect 改 suspendCancellableCoroutine，回调不来也能被超时取消并关 GATT
  * - 写入等 onCharacteristicWrite 回调才判成功，不再 writeCharacteristic 返回 true 就算成功
  * - STATUS Notify 解析成结构体，供「确认 READY(seq)」使用
  * - 所有 GATT 状态放 @Volatile / 并发容器，回调线程与 IO 协程不再竞态
- * 🔴 任何日志调用都不传正文、WiFi 配网凭据。
+ * 🔴 任何日志调用都不传正文、热点密码或 token。
  */
 class BleTransport(private val context: Context) : Transport {
 
@@ -46,8 +46,8 @@ class BleTransport(private val context: Context) : Transport {
     private val pendingWrites = ConcurrentHashMap<Int, CompletableDeferred<Result<Unit>>>()
     /** 主动读 STATUS 时等待 onCharacteristicRead 回调。 */
     @Volatile private var pendingRead: CompletableDeferred<Unit>? = null
-    // 🔴 全局写锁：Android 同一时刻只允许一个 GATT 操作。按 mid 串行时，
-    // 后台 setConfig（如 key_delay，mid 0x0005）和发送（0x0001）
+    // 🔴 全局写锁：Android 同一时刻只允许一个 GATT 操作。原来只按 mid 串行，
+    // 后台 setConfig（如自动设 usb_msc/key_delay，mid 0x0005）和发送（0x0001）
     // 会撞车 → 第二个 writeCharacteristic 同步返回 false →「写入启动失败」。
     // 用一把全局锁把所有特征写入串起来。
     private val writeLock = Mutex()
@@ -63,8 +63,8 @@ class BleTransport(private val context: Context) : Transport {
     @Volatile var ctrlKey: String = ""
     /**
      * 连接时用它同步读取持久化密钥。
-     * 🔴 连接时同步读取持久化密钥：仅依赖 AppContainer 的异步 collect 时，
-     *    自动连接可能先跑，此刻内存里还是空串 → 误判 LOCKED。
+     * 🔴 修「每次重启都要重新输密钥」：原来只靠 AppContainer 里异步 collect 灌 ctrlKey，
+     *    自动连接往往先跑，此刻内存里还是空串 → 误判 LOCKED。连接时直接读一次即可消除竞态。
      */
     @Volatile var keyReader: (suspend () -> String)? = null
     /** 为 true 时 ensureBonded 跳过「已配对直接用」，强制重新扫描（「扫描新设备」按钮用）。 */
@@ -167,7 +167,8 @@ class BleTransport(private val context: Context) : Transport {
         connectionReady = false
 
         // 🔴 先确保已配对：没有配对就现场扫描 + createBond。
-        // 若只要求 bondedDevices 里已有设备，未配对时无法给出可操作的配对路径。
+        // 原实现直接要求 bondedDevices 里已有设备，否则报「未找到已配对的 KeyFerry 设备」，
+        // 用户完全不知道该去哪配对 —— 这就是「没有明确流程」的根因。
         val device = ensureBonded().getOrElse { return Result.failure(it) }
 
         val rr = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
@@ -178,9 +179,11 @@ class BleTransport(private val context: Context) : Transport {
                 }
 
                 val callback = object : BluetoothGattCallback() {
-                    // 🔴 服务发现只做一次，且不能挂在 onMtuChanged 的成功分支里：
-                    // MTU 协商失败或某些机型不回调 onMtuChanged 时，连接流程会卡住
-                    // （已连接但不发现服务、发不出数据）。
+                    // 🔴 服务发现只做一次。原实现把 discoverServices() 挂在
+                    // onMtuChanged 的成功分支里 —— 一旦 MTU 协商失败、或某些
+                    // 机型/系统版本根本不回调 onMtuChanged，连接流程就永远卡住：
+                    // 表现为「连上了（status=0）、MTU 也打印了 517，但从不发现服务、
+                    // 发不出数据」。真机 2026-12-08 在 MIUI 上踩到。
                     val discovered = AtomicBoolean(false)
                     fun discoverOnce(g: BluetoothGatt) {
                         if (discovered.compareAndSet(false, true)) g.discoverServices()
@@ -190,10 +193,10 @@ class BleTransport(private val context: Context) : Transport {
                         val failed = status != BluetoothGatt.GATT_SUCCESS
                         val disconnected = newState == BluetoothProfile.STATE_DISCONNECTED
                         if (failed || disconnected) {
-                            // 🔴 连接**建立之后**设备关机 / 蓝牙关闭 / 超出范围时也会走这里，
-                            //    此时连接协程早已结束，finish() 是空操作，必须同步清状态：
-                            //    只调 finish() 会让 connectionReady 停在 true，
-                            //    界面仍显示「已连接」。
+                            // 🔴 关键修复（2026-12-12）：连接**建立之后**设备关机 / 蓝牙关闭 /
+                            //    超出范围时也会走这里，但此时连接协程早已结束，finish() 是空操作。
+                            //    原来只调 finish()，connectionReady 永远停在 true，
+                            //    表现为「设备已关，App 仍显示已连接」。
                             markDisconnected(g)
                             finish(Result.failure(IllegalStateException(
                                 if (failed) "连接失败 status=$status" else "连接已断开")))
@@ -205,7 +208,7 @@ class BleTransport(private val context: Context) : Transport {
                     override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
                         // 🔴 必须记住协商结果：writeChar 用它判断单次写入上限。
                         // 不记的话会一直按默认 23 算，或者按硬编码 517 算，
-                        // 否则超长写入会被 Android 静默截断。
+                        // 导致超长写入被 Android 静默截断（真机踩过）。
                         if (status == BluetoothGatt.GATT_SUCCESS && mtu > 0) {
                             mtuSize = mtu
                         }
@@ -325,7 +328,7 @@ class BleTransport(private val context: Context) : Transport {
                     return Result.success(Unit)
                 }
                 // 🔴 认证成功：必须把状态置 READY，否则 refreshState 用 authedNow=false 会把
-                //    「已认证」误判成 LOCKED → 每次都提示需密钥。
+                //    「已认证」误判成 LOCKED → 每次都提示需密钥（本次核心 bug）。
                 authedNow = true
                 authedThisConn = true
                 lastGoodKey = k
@@ -483,10 +486,10 @@ class BleTransport(private val context: Context) : Transport {
 
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     /**
-     * 发送内容帧（自动分片）。
+     * 发送内容帧（2026-12-10 改为自动分片）。
      *
      * 🔴 为什么必须分片：BLE 单次 ATT 写入上限 = MTU-3。MTU 517 时
-     * 一次最多写 514 字节，减 7 字节帧头 = 507 字节正文。设备上
+     * 一次最多写 514 字节，减 7 字节帧头 = 507 字节正文。真机实测
      * payload=507 接受、508 立刻回 GATT 错误 0x0D。
      * 而契约上限 4096 —— 单帧根本送不进来，用户发长文本会静默失败。
      *
@@ -496,15 +499,16 @@ class BleTransport(private val context: Context) : Transport {
      * 短内容（≤507 字节）仍走单帧，省一次往返。
      */
     /**
-     * 发送内容帧（自动分片）。
+     * 发送内容帧（2026-12-10 改为自动分片）。
      *
      * 🔴 参数 `bytes` 是**已经拼好 7 字节帧头的完整帧**（Transport 接口的
      *    既有契约，调用方 HomeScreen / ShareSender 都用 Frame.build 产出）。
-     *    这里必须把帧头拆出来、只对 payload 分片；若再套一层 Frame.build，
-     *    设备会收到「帧头当正文」，只敲出一个乱码字符。
+     *    这里必须把帧头拆出来、只对 payload 分片 —— 早期版本误把它当成
+     *    裸 payload 又套了一层 Frame.build，导致设备收到「帧头当正文」，
+     *    表现为只敲出一个乱码字符。这是真机反馈「只会出现一个特殊符号」的根因。
      *
      * 🔴 为什么必须分片：BLE 单次 ATT 写入上限 = MTU-3。MTU 517 时
-     * 一次最多写 514 字节，减 7 字节帧头 = 507 字节正文。设备上
+     * 一次最多写 514 字节，减 7 字节帧头 = 507 字节正文。真机实测
      * payload=507 接受、508 立刻回 GATT 错误 0x0D。
      *
      * 分片协议见 Frame.buildChunk / splitUtf8：len 字段填总长度，
@@ -544,7 +548,7 @@ class BleTransport(private val context: Context) : Transport {
         // 分片大小跟着**实际协商的 MTU** 走，不能写死 507：
         // 若协商结果只有 247，单次上限就变成 244-7=237，写死 507 会被
         // writeChar 的 MTU 保护直接拒掉，长文本永远发不出去。
-        // 🔴 分片封顶 180 字节：帧 = payload+7。分片撑到「正好 MTU-3」(514) 时
+        // 🔴 分片封顶 180 字节：帧 = payload+7。实测把分片撑到「正好 MTU-3」(514) 时
         //    Android 的 writeCharacteristic 会直接返回 false（写入启动失败），而小帧正常。
         //    保守 180 留足余量，规避边界问题；代价是片数多一点。
         val maxChunk = minOf(mtuSize - 3 - Frame.HEADER_SIZE, 180).coerceAtLeast(20)
@@ -562,7 +566,7 @@ class BleTransport(private val context: Context) : Transport {
         chunks.forEachIndexed { i, chunk ->
             val more = i < chunks.size - 1
             val fr = Frame.buildChunk(seq, parsed.mode, payload.size, chunk, more)
-            // 🔴 分片要重试：连续写入时偶发 GATT 错误 0x0E (Unlikely Error)，
+            // 🔴 分片要重试：真机实测偶发 GATT 错误 0x0E (Unlikely Error)，
             // 是 NimBLE 在连续写入时的瞬时拒绝，重发一次就好。
             // 不重试的话 8 片里坏一片就整段作废，用户看到「发了一半没反应」。
             var lastErr: Throwable? = null
@@ -656,7 +660,16 @@ class BleTransport(private val context: Context) : Transport {
     /**
      * 下发 WiFi 凭据。
      *
-     * 经 BLE 下发 WiFi 凭据，仅用于配网，凭据不回读。
+     * 🔴 [token] 是 2026-12-11 新增的可选参数，修「热点链路必然 401」。
+     *
+     * 背景：原来 token 由**设备**在配网时生成并写 NVS，而契约规定
+     * 「token 绝不回读」——于是 App 手里永远是空串，所有 HTTP 请求被判 401，
+     * 整条热点链路是死的。
+     *
+     * 现在反过来：App 生成 token 并随凭据一起下发。App 自己本来就知道，
+     * 所以设备仍然不需要回读，红线不破。
+     * 固件 handle_wifi 只在 token 格式合法（16-64 个 hex）时才采用，
+     * 不传则退化为「设备自己生成」（旧行为，热点链路仍不可用）。
      */
     suspend fun provisionWifi(ssid: String, pass: String, token: String = ""): Result<Unit> {
         val obj = JSONObject().put("ssid", ssid).put("pass", pass)
@@ -669,7 +682,7 @@ class BleTransport(private val context: Context) : Transport {
         val c = chars[mid] ?: return@withLock Result.failure(IllegalStateException("特征 $mid 未就绪"))
         val g = gatt ?: return@withLock Result.failure(IllegalStateException("BLE 未连接"))
 
-        // 🔴 单次 ATT 写入不能超过 MTU-3。边界行为：
+        // 🔴 单次 ATT 写入不能超过 MTU-3。真机 2026-12-08 实测：
         // 480 字节载荷（+7 帧头 = 487）成功，1000 字节被静默截断成 480 —— 
         // Android 的 writeCharacteristic 在超长时不报错，只写前面一段，
         // 设备收到的帧头 len 与实际字节数不符，整帧被丢弃。
@@ -712,7 +725,7 @@ class BleTransport(private val context: Context) : Transport {
     /**
      * 把 GATT 写失败状态码翻译成人话。
      * 🔴 0x05 / 0x0E 这类基本都是「设备已上锁、本次连接未认证」，
-     *    只报状态码无法给出可操作提示，这里翻译成具体处理建议。
+     *    原来只显示「写入失败 status=14」，用户完全不知道该怎么办。
      */
     private fun gattErrorText(status: Int): String = when (status) {
         // 🔴 14/0x0E 是固件「业务层拒绝」的统一映射（kf_ble_on_write 返回非 0 即此码），

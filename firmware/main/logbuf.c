@@ -111,16 +111,16 @@ static const char *TAG = "logbuf";
 static kf_ring_t        s_ring;
 static SemaphoreHandle_t s_lock;
 
-/* 🔴 不使用「裸分区环形落盘」。
+/* 🔴 已删除「裸分区环形落盘」（2026-12-10）。
  *
- * 把每条 JSONL 也写进 logs 分区做「掉电保留」不可行：
+ * 原实现把每条 JSONL 也写进 logs 分区，号称「掉电保留」。但审查发现：
  *   1. logbuf_export_since() 只读 PSRAM 环（kf_ring_snapshot），
  *      全文件没有任何 esp_partition_read() —— 掉电重启后日志根本读不回来；
  *   2. logbuf_init() 每次开机把写指针归零，就算将来补读回也会被覆盖；
  *   3. 无记录头/CRC，跨分区回卷时一条记录会被劈成两半，无法重新同步；
  *   4. esp_partition_erase_range() 的返回值被丢弃，写失败完全无感。
  *
- * 这些 flash 写入只产生代价、零收益：
+ * 于是这些 flash 写入只产生代价、零收益：
  *   - 磨损 + 延迟；
  *   - 🔴 更严重：logbuf_append() 被 tud_hid_set_report_cb()、tud_sof_cb()、
  *     NimBLE GATT 回调调用，在 S3 上擦除期间 flash cache 冻结、tud_task

@@ -30,7 +30,7 @@ class SeqRepository(private val context: Context) {
         var value = 0L
         context.seqStore.edit { prefs ->
             val saved = prefs[key] ?: 0L
-            // 🔴 起点用「当前秒级时间戳」而不是 1：
+            // 🔴 起点用「当前秒级时间戳」而不是 1（2026-12-12 修）：
             //    固件按 seq > last_seq 严格递增来拒绝重放。若 App 清数据后 seq 从 1 重新开始，
             //    而设备 last_seq 还停在旧的大值，之后每一次发送都会被判「未递增」拒绝
             //    （GATT 0x0E），表现为「显示已连接、一发就失败」，且只能重刷固件才恢复。

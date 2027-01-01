@@ -26,11 +26,16 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.keyferry.app.backup.AutoBackup
 import com.keyferry.app.data.Settings as AppSettings
 import com.keyferry.app.ui.navigation.AppNav
 import com.keyferry.app.ui.theme.KeyFerryPalette
 import com.keyferry.app.ui.theme.KeyFerryTheme
 import com.keyferry.app.ui.theme.ThemeMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -103,6 +108,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         checkAndRequestPermissions()
+        // 自动备份：回前台时补跑到期任务并校正闹钟（不阻塞界面）。
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { AutoBackup.onAppForeground(applicationContext) }
+        }
     }
 
     private fun systemReduceMotion(): Boolean =

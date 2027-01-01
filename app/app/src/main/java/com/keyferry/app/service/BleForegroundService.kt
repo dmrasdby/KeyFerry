@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 /**
  * connectedDevice 前台服务：既保持 BLE 连接，也承接「分享直达」的后台发送。
  *
- * 前台服务约束：
+ * v0.9.3 修复（真机审查 P0/P1）：
  * - startForeground 移到 onStartCommand，用 ServiceCompat 显式传 FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
  * - Service 端自己 try/catch，Activity 侧兜不住的异常在这里兜
  * - 返回 START_REDELIVER_INTENT，进程被杀后系统重投 Intent，不丢后台任务

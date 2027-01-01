@@ -22,8 +22,8 @@ uint8_t usb_device_get_usb_state(void);
 /* ---- 键盘 LED 状态（CapsLock / NumLock / ScrollLock）----
  *
  * 🔴 为什么需要：HID 键盘发「Shift + 字母」得到的大写/小写取决于主机的
- *    CapsLock 状态。CapsLock 打开时，固件发 Shift+字母会得到小写，
- *    发裸字母会得到大写 —— 大小写整个反掉。
+ *    CapsLock 状态。若用户开着 CapsLock，我们发 Shift+字母会得到小写，
+ *    发裸字母会得到大写 —— 大小写整个反掉（2026-12-09 真机确认）。
  *
  *    主机通过 HID 的 OUTPUT report 告知 LED 状态，TinyUSB 走
  *    tud_hid_set_report_cb 回调。固件据此补偿：CapsLock 开时把待发字符
@@ -38,7 +38,7 @@ bool   usb_device_num_lock(void);
  * 🔴 为什么整段做在 usb_device 里、而不是让 keyseq 分段调用：
  *    Alt 必须**按住不放**跨过所有数字键，而且要独占 HID 锁。
  *    若像以前那样 alt_down() 拿锁、再 send_key() 逐位发 —— send_key 会再抢同一把锁，
- *    抢不到就整串数字一个都发不出去。
+ *    抢不到就整串数字一个都发不出去（2026-12-12 真机：中文一个字都出不来）。
  *    所以这里一次性持锁、直接发底层 HID 报告，调用方只调这一个函数。
  * 返回 0 成功。-1 端点/锁异常。 */
 int    usb_device_send_alt_code(uint32_t code, uint32_t digit_delay_ms);

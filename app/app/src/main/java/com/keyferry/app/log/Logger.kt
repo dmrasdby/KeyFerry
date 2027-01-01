@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
  * 绝不接收 text / content / payload / title / wifi_pass / token。
  *
  * 日志始终开启，只有「查看 / 导出 / 清空」，不提供关闭记录或记录正文的开关。
- * 清空动作本身留一条 LOG_CLEAR 审计记录（与 UI 承诺一致）。
+ * v0.9.3：清空动作本身留一条 LOG_CLEAR 审计记录（UI 已如此承诺）。
  */
 class Logger(
     private val dao: LogDao,

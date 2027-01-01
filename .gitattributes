@@ -5,6 +5,12 @@
 *.bat text eol=crlf
 *.ps1 text eol=crlf
 
+# 以下脚本会被 App 内置或固件逐字节内嵌，禁止 Git 改写换行符
+pc/KF-COM.BAT -text
+pc/KF-UFD.BAT -text
+pc/KF-UFD.PS1 -text
+app/app/src/main/res/raw/kf_script_bat.txt -text
+
 # 二进制资源不做换行符转换
 *.png binary
 *.jpg binary

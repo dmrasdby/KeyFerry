@@ -9,8 +9,9 @@ import androidx.compose.ui.unit.sp
  * 字体阶梯：状态数字与发送按钮放大，便于一天上百次的高频单手操作。
  * 只用稳定 Typography 参数，不引入任何 Expressive alpha 字体接口。
  *
- * 中文正文行高 1.6–1.75；headlineSmall 显式定义，避免回落到 Material3 默认
- * 24sp Regular 而弱于一级标题；说明文字 13sp。
+ * v0.9.3 修复（真机审查 P2）：补 lineHeight（中文正文 1.6–1.75 行高）、
+ * 补 headlineSmall 定义（之前掉回 Material3 默认 24sp Regular，反而弱于一级标题）、
+ * 说明文字从 12sp 提到 13sp。
  */
 val KeyFerryTypography = Typography(
     displaySmall = TextStyle(fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 42.sp),

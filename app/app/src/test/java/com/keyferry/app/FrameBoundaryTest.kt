@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Frame.build 的契约边界校验。 */
+/** v0.9.3 补齐 Frame.build 的契约边界校验（真机审查 P3）。 */
 class FrameBoundaryTest {
 
     @Test

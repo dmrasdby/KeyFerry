@@ -4,7 +4,7 @@ import com.keyferry.app.data.LogEntry
 
 /**
  * 把日志导出为 JSONL。字段严格只有契约 §6 白名单，不含任何正文。
- * 字符串字段转义：避免 lv/link 里的特殊字符破坏 JSONL。
+ * v0.9.3：字符串字段转义，避免 lv/link 里的特殊字符破坏 JSONL。
  */
 object LogExporter {
 

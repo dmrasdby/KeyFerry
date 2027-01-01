@@ -3,10 +3,10 @@
 原生 **Kotlin + Jetpack Compose + Material 3**，单 Activity，只出安卓。
 契约见 [docs/协议规范.md](../docs/协议规范.md)，输入方式适配见 [docs/输入模式系统适配.md](../docs/输入模式系统适配.md)。
 
-输入方式共五种（代码 `InputMethod.kt` 的 5 个枚举）：3 种直接输入
-（**GBK / VUC / UNICODE**）+ 2 种脚本模式（**脚本串口 SCRIPT / 脚本 U 盘 UDISK**）。
+输入方式共五种（代码 `InputMethod.kt` 的 5 个枚举）：2 种脚本模式
+（**脚本串口 SCRIPT / 脚本 U 盘 UDISK**）+ 3 种直接输入（**GBK / UNICODE / VUC**），默认脚本串口。
 直接输入模板 `W400|{payload_direct}`，设备侧只负责把 App 编码好的 ASCII 指令流
-逐字敲进电脑；脚本模式由电脑端脚本接收（串口走 `kf_serial`，U 盘走 `kf_watch`）。
+逐字敲进电脑；脚本模式由电脑端脚本接收（串口走 `KF-COM.BAT`，U 盘走 `KF-UFD.BAT`）。
 不提供独立 U 盘开关；脚本 U 盘模式由输入方式联动 USB 模式。
 默认按键间隔 5ms。
 
@@ -59,7 +59,7 @@ R8 删代码后不闪退的必要条件，改动前请完整通读该文件。
 
 🔴 **签名**：`keystore.properties` 与 release keystore（`<path/to>/release.jks`）
 都不进仓库。签名配置优先读根目录的 `keystore.properties`；该文件不存在时
-`assembleRelease` 会退化成 debug 签名，仍能构建。
+`assembleRelease` 仍可构建，但产物为未签名 APK，需自行签名。
 **keystore 丢失后无法用同一签名升级已装的 App**（只能卸载重装）。
 
 🔴 **release 的 lint 阻断是关的**（`checkReleaseBuilds = false`）：
@@ -69,7 +69,7 @@ R8 删代码后不闪退的必要条件，改动前请完整通读该文件。
 
 ### host 单测
 
-`:app:testDebugUnitTest` 在 host 上跑 JVM 单测，共 48 个，覆盖帧构建与契约边界、
+`:app:testDebugUnitTest` 在 host 上跑 JVM 单测，共 62 个，覆盖帧构建与契约边界、
 JSONL 字符串转义、日志字段白名单、直接输入编码等；不依赖设备或 Android 运行时。
 
 ### 构建注意事项
@@ -131,6 +131,7 @@ Material 3 Expressive 风格通过动态取色、大圆角形状与强调形状�
 | `ACCESS_FINE_LOCATION`（`maxSdkVersion=30`） | Android 11 及以下扫描回退 |
 | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Android 14+ 前台服务保活 |
 | `POST_NOTIFICATIONS` | 前台服务通知 |
+| `RECEIVE_BOOT_COMPLETED` | 开机后重排自动备份闹钟 |
 | `INTERNET` | WebDAV 备份（可选）与局域网固件维护 |
 | `ACCESS_NETWORK_STATE`（AndroidManifest.xml:16） | 判断网络连通性 |
 | `ACCESS_WIFI_STATE`（AndroidManifest.xml:17） | 读取 WiFi 连接状态 |
@@ -142,18 +143,24 @@ Material 3 Expressive 风格通过动态取色、大圆角形状与强调形状�
 
 ## 备份与恢复
 
-设置页「备份与恢复」入口覆盖**设置 + 常用文本**（不含日志），密码留空即明文，非空才加密。
+设置页「备份与恢复」入口覆盖**设置 + 常用文本**，不含日志、本机备份密码与自动备份运行记录。
 
-- **密码**：留空 = 明文备份；填 6 位以上 = AES-256-GCM（PBKDF2 派生密钥）。
-  备份密码不保存在 App，忘记后加密文件无法恢复。
+- **密码**：必填，至少 6 位并保存在本机；新备份始终使用 AES-256-GCM 加密（PBKDF2 派生密钥）。
+  恢复旧版明文备份时按文件头（无 `KFB1` 魔数）直接兼容，无需密码。
+  备份密码请在恢复时输入；忘记后加密文件无法恢复。
 - **本地备份**：在页面内填文件名，直接写入系统「下载」目录（MediaStore.Downloads），
   不弹系统重命名框，避免输入法遮挡。
-- **WebDAV**：填完整文件 URL（含文件名），HTTP PUT 上传 / GET 下载，Basic Auth；
-  URL、用户名、密码保存在本机设置。http 会明文传输账号密码，建议用 https。
-- **恢复**：从本地文件或 WebDAV 取回备份；程序先读文件头判断是否加密，
-  加密文件才弹输入框要求备份密码（不是 WebDAV 密码），明文文件直接恢复。
-  恢复会覆盖当前设置与常用文本，不能撤销；成功与失败都会弹 Toast 提示。
-- 🔴 明文备份同样包含 WiFi / WebDAV 凭据，请勿放在不可信位置；加密备份请用强密码。
+- **WebDAV**：填目录地址，程序自动在该目录下创建 `keyferry` 文件夹并上传；
+  支持滚动保留 7 / 15 / 30 份（默认 7）。URL、用户名、密码保存在本机设置；
+  使用 Basic Auth，http 会明文传输账号密码，建议用 https。
+- **自动备份**：关闭 / 每 4 / 8 / 24 / 48 小时（默认 24 小时）。
+  使用 AlarmManager 单次闹钟，执行后按周期重排；开机与 App 回前台时补排/补跑。
+  `AutoBackup` 有全局互斥与 10 秒短时去重，`BackupRunner` 全局互斥，避免前台补跑与闹钟同时上传；
+  空白或不足 6 位的备份密码在所有入口都会被拒绝。
+- **恢复**：从本地文件或 WebDAV 备份列表中选择；加密备份要求输入备份密码（不是 WebDAV 密码），
+  旧版明文备份直接恢复。恢复会覆盖当前设置与常用文本，不能撤销；成功与失败都会弹 Toast 提示。
+- 备份密码框的眼睛按钮仅在首次输入且尚未保存时出现；保存后隐藏并保持掩码。
+- 🔴 备份包含 WiFi / WebDAV 凭据，请使用强备份密码并妥善保管文件与密码。
 
 ## 目录地图
 

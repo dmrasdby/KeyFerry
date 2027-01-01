@@ -7,7 +7,7 @@
  *   → esp_ota_end → esp_ota_set_boot_partition → esp_restart
  * 「运行分区 vs 目标分区不同」由 esp_ota_begin 内部保证，不必自己写。
  *
- * 🔴 三处官方做法：
+ * 🔴 2026-12-10 按审查补齐三处官方做法：
  *   1. 加互斥锁 —— HTTP 与 BLE 两个入口同时刷写会写出混合镜像；
  *   2. 失败路径调 esp_ota_abort() —— 否则 ota_ops_entry_t 泄漏；
  *   3. 用 OTA_WITH_SEQUENTIAL_WRITES —— 避免一上来擦整个 4MB 分区（阻塞数秒）。
@@ -38,7 +38,7 @@ static esp_ota_handle_t s_h;
 static const esp_partition_t *s_target;
 static bool s_active;
 
-/* 🔴 跨链路统一互斥。
+/* 🔴 跨链路统一互斥（2026-12-10 新增）。
  * ota.c 是所有 OTA 入口的汇聚点：HTTP /api/ota 与 BLE 0x0008 都走这里。
  * 两路同时刷写会各自覆盖 s_h / s_target，导致两个固件字节流交错写进同一分区
  * → esp_image_verify 失败（分区留垃圾）或更糟：校验通过但内容是混合体。
@@ -146,7 +146,7 @@ int ota_commit(void)
     return 0;
 }
 
-/* 中止当前 OTA 会话并释放资源。
+/* 中止当前 OTA 会话并释放资源（2026-12-10 新增）。
  * 🔴 所有失败路径都必须调它，否则 ota_ops_entry_t 泄漏 + 分区留在半写状态。
  * 官方 native_ota_example 的每条错误路径都有 esp_ota_abort()。 */
 void ota_abort(void)

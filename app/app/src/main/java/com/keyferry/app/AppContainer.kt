@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 /**
  * 手写依赖容器：把 data / log / transport 三层在应用生命周期里组合起来。
  *
- * 🔴 手机热点链路（含 Bearer token / HotspotTransport / 配网）已整体删除，
+ * 🔴 手机热点链路（含 Bearer token / HotspotTransport / 配网）已于 2026-12-12 整体删除，
  *    只保留 BLE 一条链路，因此这里不再持有 token。
  */
 object AppContainer {

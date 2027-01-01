@@ -7,7 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** JSONL 字符串转义与白名单字段校验。 */
+/** v0.9.3：JSONL 字符串转义与白名单字段校验。 */
 class LogExporterEscapeTest {
 
     private fun entry(lv: String, link: String) = LogEntry(

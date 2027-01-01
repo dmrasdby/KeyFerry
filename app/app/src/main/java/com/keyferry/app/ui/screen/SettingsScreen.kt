@@ -98,18 +98,19 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * 设置页：一级 7 个入口（含备份与恢复），点进去才是详情；日志在设置内部（不占底部 Tab）。
+ * 设置页：一级 5 个分组入口，点进去才是详情；日志在设置内部（不占底部 Tab）。
  *
- * 一级分组按「改了什么」归类，共 7 个入口（含备份与恢复）：
+ * 2026-12-13 整合（7 组 → 5 组，用户要求「选项有点杂乱，整合重排」）：
  * - 「键盘输入」= 换行方式、按键间隔、特殊按键延迟、长度上限 —— 都是「怎么敲」。
  * - 「诊断」= 一个「测试」框（输入方式 + 测试文本 + 发送按钮）+ 日志：排障动作放一处。
  *   输入方式在首页和诊断两处都有（同一个 alt_enc）：首页日常切换，诊断逐种方法试。
  * - 「高级」只剩「重置所有设置」，并入「关于」底部，少一个一级入口。
  * - 「设备」内部保持三个 SectionCard（状态灯 / 访问控制 / WiFi 配网），自带小标题即分区。
- * - 换行方式：四个选项收进同一张卡片、两行两列展示，不留空 label。
+ * - 换行方式：四个选项收进同一张卡片、两行两列展示，去掉原来第二行空 label 的观感问题。
  *
- * 导航与状态约束：BackHandler 拦截系统返回，二级页按返回回到一级；
- * 设置项接 Settings(DataStore) 写方法，切页不丢并下发设备 CFG。
+ * 历史（保留供排查）：
+ * v0.9.3 修复（真机审查 P0/P1）：BackHandler 拦截系统返回，二级页按返回回到一级；
+ * 设置项接 Settings(DataStore) 写方法，切页不丢并下发设备 CFG；去掉与「连接」Tab 重复的链路分组。
  *
  * 🔴 刻意不放：UTF-8 BOM 开关、日志正文开关、ESP32 AP 链路、便携包路径。
  */
@@ -124,7 +125,7 @@ private enum class SettingsGroup(
     APPEARANCE("外观", "配色方案、深浅模式、壁纸取色", Icons.Filled.Home),
     DEVICE("设备", "状态灯、访问密钥、WiFi", Icons.Filled.Build),
     KEYBOARD("输入", "换行方式、按键间隔、特殊按键延迟、长度上限", Icons.Filled.Create),
-    SCRIPT_RECORD("录入脚本", "查看用法并把脚本逐字输出到电脑", Icons.Filled.Send),
+    SCRIPT_RECORD("录入脚本", "生成串口脚本 KF-COM.BAT", Icons.Filled.Send),
     BACKUP("备份与恢复", "加密备份、WebDAV、恢复", Icons.Filled.Create),
     DIAG("诊断", "测试发送、排查日志", Icons.Filled.List),
     ABOUT("关于", "版本、边界、重置所有设置", Icons.Filled.Info),
@@ -381,13 +382,12 @@ private fun AppearanceDetail(scope: CoroutineScope, snackbar: SnackbarHostState)
 }
 
 /**
- * 录入脚本页：把内置的 KFS.BAT 脚本「敲」进电脑的记事本。
+ * 录入脚本页：把内置的 KF-COM.BAT 脚本「敲」进电脑的记事本。
  *
- * 结构约束：
- * - 页面为「三步引导 → 脚本正文 → 动作」三段，文件名不单独占一张卡，
- *   底部不放「发送」标题，只留两个按钮。
+ * 2026-12-13 整体重建（用户要求：删掉「文件名」展示栏；底部不要「发送」标题，只留两个按钮）：
+ * - 结构从「怎么用 / 文件名 / 脚本内容 / 发送」四张同构卡，收成「三步引导 → 脚本正文 → 动作」三段。
  * - 主角是脚本正文（等宽代码面），主动作是「发送脚本」；「发送文件名」降为次要动作。
- * - 固定文件名 KFS.BAT 不再单独占一张卡，改写进步骤与按钮里。
+ * - 固定文件名 KF-COM.BAT 不再单独占一张卡，改写进步骤与按钮里。
  * - 设备正在敲字时，动作区换成单个「停止输出」，不再两个按钮都写「发送中」。
  *
  * 录入方式固定 GBK（不受首页「输入方式」影响）；脚本已纯 ASCII，
@@ -438,7 +438,7 @@ private fun ScriptRecordDetail(scope: CoroutineScope, snackbar: SnackbarHostStat
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // ① 三步引导：把用法拆成可扫的步骤。
+            // ① 三步引导：把原来一段流水文字拆成可扫的步骤。
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
@@ -448,15 +448,14 @@ private fun ScriptRecordDetail(scope: CoroutineScope, snackbar: SnackbarHostStat
                 ),
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("三步录入电脑", style = MaterialTheme.typography.titleMedium)
-                    StepLine(1, "在电脑上打开记事本，把光标点到空白处")
-                    StepLine(2, "先点「发送文件名」，再点「发送脚本」")
-                    StepLine(3, "在记事本里「另存为」，文件名填 KFS.BAT（ANSI / UTF-8 均可）")
+                    Text("生成 KF-COM.BAT", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "脚本纯 ASCII，逐字直敲最快；不用 Alt 码、小键盘和 NumLock。",
+                        "仅脚本串口模式使用；脚本U盘模式无需录入，脚本在U盘目录下。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    StepLine(1, "使用电脑记事本保存脚本内容。")
+                    StepLine(2, "另存为 KF-COM.BAT（ANSI / UTF-8 均可）")
                 }
             }
 
@@ -474,7 +473,7 @@ private fun ScriptRecordDetail(scope: CoroutineScope, snackbar: SnackbarHostStat
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text("脚本内容", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "KFS.BAT · 纯 ASCII",
+                                "KF-COM.BAT · 纯 ASCII",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -536,7 +535,7 @@ private fun ScriptRecordDetail(scope: CoroutineScope, snackbar: SnackbarHostStat
                     onClick = { sendOne(ScriptRecordFileName) { sendingName = it } },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                ) { Text(if (sendingName) "发送文件名中…" else "发送文件名 KFS.BAT") }
+                ) { Text(if (sendingName) "发送文件名中…" else "发送文件名 KF-COM.BAT") }
             }
         }
     }
@@ -544,7 +543,7 @@ private fun ScriptRecordDetail(scope: CoroutineScope, snackbar: SnackbarHostStat
     if (showFull) {
         AlertDialog(
             onDismissRequest = { showFull = false },
-            title = { Text("脚本内容（KFS.BAT）") },
+            title = { Text("脚本内容（KF-COM.BAT）") },
             text = {
                 Text(
                     scriptText,
@@ -582,7 +581,7 @@ private fun StepLine(number: Int, text: String) {
 }
 
 /** 录入脚本用的固定文件名（脚本串口方案）。 */
-private const val ScriptRecordFileName = "KFS.BAT"
+private const val ScriptRecordFileName = "KF-COM.BAT"
 
 /** 配色方块：色块固定用该方案的浅色版画，深色界面上也能看清颜色本身。 */
 @Composable
@@ -678,8 +677,8 @@ private fun PalettePreview(label: String, scheme: ColorScheme) {
 /**
  * 键盘输入设置：输入方式 / 换行方式 / 按键间隔 / 特殊按键延迟 / 长度上限。
  *
- * 这些项都是「怎么把内容敲进电脑」的一部分，放在同一个分组里，
- * 避免节奏类选项与输入方式分散多处。输入方式不放这里 —— 首页和诊断已有。
+ * 这些项都是「怎么把内容敲进电脑」的一部分，放在同一个分组里，避免原来
+ * 「输入方式埋在测试里、节奏单独一组」的割裂。输入方式不放这里 —— 首页和诊断已有。
  */
 @Composable
 private fun KeyboardDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
@@ -787,10 +786,10 @@ private fun DeviceDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
     val settings = remember { AppContainer.get(ctx).settings }
     val led by settings.led.collectAsState(initial = Settings.DEFAULT_LED)
 
-    // BLE 连接（连接入口并入设置）
+    // BLE 连接（原「连接」Tab 2026-12-12 并入设置）
     val container = remember { AppContainer.get(ctx) }
 
-    // ---- 访问密钥 / WiFi ----
+    // ---- 访问密钥 / WiFi（2026-12-12 新增）----
     val ctrlKey by settings.ctrlKey.collectAsState(initial = "")
     val wifiSsid by settings.wifiSsid.collectAsState(initial = "")
     val wifiPass by settings.wifiPass.collectAsState(initial = "")
@@ -862,7 +861,7 @@ private fun DeviceDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
                         // 🔴 设备已上锁时不能 setkey（固件要求先认证），此时输入的是「已有密钥」，
                         //    应做认证而不是设置；只有设备未上锁时才设置新密钥。
                         val r = runCatching {
-                            // 确保已连接（未连接时直接拿 ble 会让 readStatusOnce 失败）
+                            // 确保已连接（原来直接拿 ble，未连接时 readStatusOnce 必然失败）
                             val t = container.links.ensureConnected()
                             val bt = t as? BleTransport ?: error("未连接设备")
                             bt.readStatusOnce()
@@ -1030,6 +1029,7 @@ private fun AboutDetail(scope: CoroutineScope, snackbar: SnackbarHostState) {
                         confirmReset = false
                         scope.launch {
                             val r = runCatching { settings.resetToDefaults() }
+                            runCatching { com.keyferry.app.backup.AutoBackup.reschedule(ctx) }
                             snackbar.showSnackbar(
                                 if (r.isSuccess) "已恢复本机默认设置"
                                 else "重置失败：${r.exceptionOrNull()?.message}"

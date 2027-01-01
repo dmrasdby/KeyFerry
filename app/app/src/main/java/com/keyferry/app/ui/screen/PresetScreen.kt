@@ -57,13 +57,13 @@ private const val PRESET_MAX_BYTES = 512
 /**
  * 常用文本库：接 Room 真实数据。
  *
- * 接 Room 真实数据，保存写 content；「一键发送」调用发送链路；
- * 主次按钮按主操作优先排列；破坏性操作用文字按钮。
+ * v0.9.3 修复：去掉「示例文本 A/B」假数据；保存真写 content；
+ * 「一键发送」真调用发送链路；主次按钮不再颠倒；破坏性操作降为文字按钮。
  * 🔴 Snackbar 不回显常用文本标题（避免标题外泄面）。
  *
- * 布局约束：
+ * 2026-12-10 重排（用户反馈「布局乱」）：
  * - 一屏只做一件事：列表页（搜索 + 分组列表 + 新建入口）/ 编辑页（标题 + 正文）
- *   分成两级，避免「上面列表、下面永远挂着一张新增表单」抢空间
+ *   分成两级，不再「上面列表、下面永远挂着一张新增表单」抢空间
  * - 卡片里分三层：标题（一行截断）→ 正文预览（两行截断）→ 元信息 + 操作
  * - 删除加二次确认；删除按钮用错误色、放在最右，和「发送」拉开距离
  * - 空列表 / 搜不到 是两种不同状态，文案分开写
@@ -77,7 +77,7 @@ fun PresetScreen(snackbar: SnackbarHostState, scope: CoroutineScope) {
 
     // 🔴 observeAll() 每次调用都新建一个 Flow（Room 内部 createFlow），
     //    直接写在组合里的话每次重组都会重新订阅 + 重新查库。
-    //    与首页一样用 remember 固定 Flow 实例。
+    //    和首页同一个坑，2026-12-11 一并修。
     val allFlow = remember(dao) { dao.observeAll() }
     val all by allFlow.collectAsState(initial = emptyList())
 
@@ -439,7 +439,7 @@ private fun PresetEditor(
         }
 
         // 🔴 按钮行用固定高度 + 不参与纵向压缩（键盘弹起时可视区变矮，
-        //    用 weight(1f) 的按钮会被压扁变形）。整页加 verticalScroll 由外层负责。
+        //    原来 weight(1f) 的按钮会被压扁变形）。整页加 verticalScroll 由外层负责。
         Row(
             Modifier.fillMaxWidth().height(52.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

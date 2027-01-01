@@ -2,7 +2,7 @@
 # 解析 {特殊键} 令牌：文本段 → 剪贴板 + Ctrl+V；特殊键段 → SendKeys 直发。
 # 兼容 Win7+：盘符优先用 WMI Win32_LogicalDisk（Get-Volume 需要 Win8+）。
 #
-# 用法：双击 KFU.BAT（需 -STA：剪贴板/SendKeys 要单线程单元）
+# 用法：双击 KF-UFD.BAT（需 -STA：剪贴板/SendKeys 要单线程单元）
 # 🔴 粘贴目标是**当前前台焦点**窗口 —— 发送前先点好目标输入框。
 Add-Type -AssemblyName System.Windows.Forms
 

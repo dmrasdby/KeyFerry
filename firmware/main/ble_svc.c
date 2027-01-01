@@ -82,7 +82,7 @@ static bool     s_host_started;
 static bool     s_connected;
 /* 🔴 必须 volatile：handle_cmd 写、kf_ble_on_write 读，中间隔着多次函数调用。
  *    非 volatile 时编译器可能把读结果缓存在寄存器里，表现为「STATUS 显示 authed=true，
- *    但写 TEXT 仍被判未认证」。 */
+ *    但写 TEXT 仍被判未认证」（2026-12-12 实测踩到）。 */
 static volatile bool s_authed = false;   /* 本次连接是否已通过访问密钥 */
 static uint16_t s_conn_handle = KF_CONN_NONE;
 static uint8_t  s_own_addr_type;
@@ -304,7 +304,7 @@ static void ota_lan_task(void *arg)
     vTaskDelete(NULL);
 }
 
-/* JSON 嵌套深度预检。
+/* JSON 嵌套深度预检（2026-12-10 新增，防 cJSON 递归爆栈）。
  *
  * 🔴 为什么需要：
  *    ESP-IDF 内置 cJSON 是递归下降解析器，深度上限 CJSON_NESTING_LIMIT
@@ -427,8 +427,8 @@ static int handle_cmd(const char *json, size_t n)
             const cJSON *js = cJSON_GetObjectItemCaseSensitive(root, KF_CMD_KEY_SIZE);
             uint32_t size = 0;
             if (!js || value_to_u32(js, &size) != 0) { value_to_u32(jv, &size); }
-            /* 🔴 ota_begin 返回 -1 = 失败（含「另一路正在刷写」）。
-             * 忽略返回值恒报 rc=0 会让 App 以为开始成功，接着发数据全被丢弃。 */
+            /* 🔴 ota_begin 现在有返回值：-1 = 失败（含「另一路正在刷写」）。
+             * 原来忽略返回值恒报 rc=0，App 会以为开始成功，接着发数据全被丢弃。 */
             rc = ota_begin(size);
         } else if (strcmp(cmd, KF_CMD_OTA_COMMIT) == 0) {
             rc = ota_commit();
@@ -554,11 +554,11 @@ static bool kf_token_format_ok(const char *t)
  *
  * 🔴 不打印密码、不回读、不写日志正文；wifi_sta_provision 只记事件码。
  *
- * 🔴 可选字段 "token"：
+ * 🔴 2026-12-10 新增可选字段 "token"：
  *
- * 背景：若 token 由**设备**在配网时随机生成
+ * 背景：热点链路原来必然 401。原因是 token 由**设备**在配网时随机生成
  * 并写进 NVS，且契约规定「token 绝不回读」—— 于是 App 手里永远是空串，
- * 则所有 HTTP 请求都会被固件判 401，热点链路不可用。
+ * 所有 HTTP 请求都被固件判 401。整条热点链路是死的。
  *
  * 解法：**反过来让 App 生成 token 并下发**。
  *   1. App 生成 32 字符随机 hex，同时存本机（AppContainer.sessionToken）
@@ -567,12 +567,12 @@ static bool kf_token_format_ok(const char *t)
  *
  * 这样既满足了「设备不回读 token」（App 自己本来就知道），
  * 又让 App 能带正确的 Bearer 头。安全性不降级：
- *   - 通道是 BLE（配对/连接后才有），与下发密码同级
+ *   - 通道是 BLE（配对/连接后才有），与原来下发密码同级
  *   - token 只存 NVS，日志只记「已设置」不记值
  *   - HTTP 侧仍然拒绝写 token（apply_cfg_item 里那道判断保留）
  *
- * 兼容性：不带 "token" 字段时由设备自己生成 token。
- * 旧版 App 仍能配网，但热点链路不可用。
+ * 兼容性：不带 "token" 字段时行为与原来完全一致（设备自己生成）。
+ * 这样旧版 App 仍能配网，只是热点链路仍不可用（它本来也不可用）。
  */
 static int handle_wifi(const char *json, size_t n)
 {
@@ -661,7 +661,7 @@ static int gatt_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     uint8_t chr = (uint8_t)(uintptr_t)arg;
 
     if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) {
-        /* 🔴 先判空再解引用（OS_MBUF_PKTLEN(ctxt->om) 不能写在判空之前）。
+        /* 🔴 先判空再解引用（原来 OS_MBUF_PKTLEN(ctxt->om) 写在判空之前）。
          * NimBLE 写路径保证 om 非空，但静态分析会报，且顺序反了零成本。 */
         if (!ctxt->om) { return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN; }
         uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
@@ -673,9 +673,9 @@ static int gatt_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                                 (uint16_t)(KF_WR_BUF_CAP - 1), &copied) != 0) {
             return BLE_ATT_ERR_UNLIKELY;
         }
-        /* 诊断：记录实际收到的字节数与特征号。
-         * 🔴 用独立事件码 3013：复用 3000（收帧）会和 transport 内部
-         *    那条 3000 混淆，排查「发了新帧但 U 盘没变」时无法定位。
+        /* 诊断：记录实际收到的字节数与特征号（2026-12-10 加）。
+         * 🔴 用独立事件码 3013：原来复用 3000（收帧）会和 transport 内部
+         *    那条 3000 混淆，排查「发了新帧但 U 盘没变」时误导过。
          * seq=copied（实际拷贝字节数）, len=len（mbuf 总长）, a1=特征号。 */
         logbuf_append(KF_LV_I, KF_EVT_BLE_WRITE_IN, KF_LINK_BLE,
                       (uint32_t)copied, (uint32_t)len, 0, (int32_t)chr, 0);
@@ -688,10 +688,10 @@ static int gatt_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             char json[256];
             size_t n = build_status(json, sizeof(json));
             /* 🔴 snprintf 返回的是「本该写入的长度」，超过缓冲说明被截断。
-             * 只判 n==0 时，n 超过 256 会让 os_mbuf_append 从栈数组里
+             * 原实现只判 n==0，n 超过 256 时 os_mbuf_append 会从栈数组里
              * 读出界外数据（栈内容经 BLE 外泄 + 可能崩）。
              * NOTIFY 路径有判 n >= sizeof(json)，READ 路径漏了 —— 两处必须一致。
-             * 目前字段上限约 160 字节不会越界，但给 STATUS 加字段就会越界。 */
+             * 目前字段上限约 160 字节打不爆，但给 STATUS 加字段就会踩到。 */
             if (n == 0 || n >= sizeof(json)) { return BLE_ATT_ERR_UNLIKELY; }
             return os_mbuf_append(ctxt->om, json, (uint16_t)n) == 0
                    ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
@@ -705,14 +705,14 @@ static int gatt_access_cb(uint16_t conn_handle, uint16_t attr_handle,
         if (chr == KF_CHR_CFG) {
             /* 只读回非敏感设置的当前值；wifi_pass / token 绝不回读（契约 §9 红线）。
              * 🔴 keyseq_tpl 也要回读：App 靠它确认「直接输入 / 摆渡」模板是否
-             *    真的设进去了。不回读的话写失败也看不出来（写失败无法观测）。 */
+             *    真的设进去了。不回读的话写失败也看不出来（真机踩过）。 */
             char mode[8] = KF_DEFAULT_MODE, profile[8] = KF_DEFAULT_PROFILE;
             cfg_get_str(KF_CFG_MODE, mode, sizeof(mode), KF_DEFAULT_MODE);
             cfg_get_str(KF_CFG_PROFILE, profile, sizeof(profile), KF_DEFAULT_PROFILE);
             char tpl[192];
             cfg_get_str(KF_CFG_KEYSEQ_TPL, tpl, sizeof(tpl), KF_KEYSEQ_TPL_DEFAULT);
-            /* 🔴 key_delay 也必须回读：
-             * 不回读时 App 读不到该值，会显示默认值。
+            /* 🔴 key_delay 也必须回读（2026-12-11）：
+             * 之前漏了，App 读不到就显示默认值，用户以为设置没生效。
              * 和 profile_drive 是同一类问题。 */
             uint32_t kdelay = cfg_get_u32(KF_CFG_KEY_DELAY,
                                           KF_DEFAULT_KEY_DELAY_MS);
@@ -805,14 +805,14 @@ static void start_advertising(void)
     params.itvl_min = BLE_GAP_ADV_ITVL_MS(100);
     params.itvl_max = BLE_GAP_ADV_ITVL_MS(150);
 
-    /* 🔴 启动前先问协议栈「现在在广播吗」。
+    /* 🔴 启动前先问协议栈「现在在广播吗」（2026-12-10 改进）。
      *
-     * 直接 ble_gap_adv_start() 撞到 BLE_HS_EALREADY 会静默返回，
-     * 只能靠 2 秒轮询的 adv_watchdog_task 兜底恢复。
+     * 原来直接 ble_gap_adv_start()，撞到 BLE_HS_EALREADY 就静默返回，
+     * 靠 2 秒轮询的 adv_watchdog_task 兜底恢复 —— 属于绕路方案。
      * ble_gap_adv_active() 是 NimBLE 公开 API（ble_gap.h:2271），
      * 先查再启就能避免绝大多数 EALREADY。
      *
-     * 保留看门狗作双保险：可能出现「一次 start 被吞就再也不广播」
+     * 保留看门狗作双保险：真机上确实出现过「一次 start 被吞就再也不广播」
      * （事件 2008 ADV_RECOVER），说明还有其它路径会让广播悄悄停掉。
      * 用一行预检 + 原有兜底，比只信一边稳妥。 */
     if (!ble_gap_adv_active()) {
@@ -830,7 +830,7 @@ static void start_advertising(void)
 
 /* 广播看门狗：每 2 秒检查一次「应该广播却没广播」并纠正。
  *
- * 🔴 为什么需要它：只在 DISCONNECT 事件里通知一次重播任务时，
+ * 🔴 为什么需要它：原来的实现只在 DISCONNECT 事件里通知一次重播任务，
  * 若那一次 start_advertising 因 BLE_HS_EALREADY 被静默跳过，设备就永远
  * 不再广播 —— 表现为「USB 侧一切正常，但手机搜不到 KeyFerry，只能拔插」。
  * 轮询比事件更可靠，代价只是每 2 秒一次状态比较。
@@ -898,7 +898,7 @@ static int gap_event_cb(struct ble_gap_event *ev, void *arg)
                     BLE_GAP_LE_PHY_2M_MASK | BLE_GAP_LE_PHY_1M_MASK, 0);
                 /* DLE 251，2120us 为 251 字节的保守发送时长 */
                 ble_gap_set_data_len(s_conn_handle, KF_BLE_DLE_SIZE, 0x0848);
-                /* 🔴 绝不主动 ble_gap_security_initiate()。
+                /* 🔴 绝不主动 ble_gap_security_initiate()。真机 2026-12-08 实测：
                  *
                  * 1) 连接后立刻发 Security Request 会打断主机的服务发现 ——
                  *    「连上了 status=0、MTU 也协商到 517，但 onServicesDiscovered
@@ -909,8 +909,8 @@ static int gap_event_cb(struct ble_gap_event *ev, void *arg)
                  *    配对方式 → 等 30 秒超时 → "Pairing failed - prepare to
                  *    remove ACL" → 连接被拆掉。
                  *
-                 * 因此不主动请求加密。在系统蓝牙设置里点配对时，
-                 * Android 会自己发起 SMP，设备的 sm_* 配置会正常响应；
+                 * 结论：不主动请求加密。用户在系统蓝牙设置里点配对时，
+                 * Android 会自己发起 SMP，我们的 sm_* 配置会正常响应；
                  * 不配对的主机（Windows / 脚本）也能正常读写 GATT。 */
                 ble_svc_notify_status();
             } else {
@@ -962,9 +962,10 @@ static int gap_event_cb(struct ble_gap_event *ev, void *arg)
              * 保留这个分支只为兜底：万一某台主机强制要求配对码，
              * 至少把 action 记进日志便于排查，并尽量让它走通。
              *
-             * 兜底说明：DISPLAY_ONLY + 静态码 123456 在部分主机上可弹框配对，
-             * 但强制走 SC 的发起方会改用 NUMCMP（数字比对），该数字由 DHKey
-             * 派生、固件无法指定 → 1~2 秒后必然失败。因此整体采用 Just Works。 */
+             * 历史（2026-12-09）：曾用 DISPLAY_ONLY + 静态码 123456，
+             * 小米平板 5 能弹框输入并配对成功，但红米 K90 作为发起方
+             * 强制走 SC 的 NUMCMP（数字比对），该数字由 DHKey 派生、
+             * 固件无法指定 → 1~2 秒后必然失败。故整体改为 Just Works。 */
             uint8_t act = ev->passkey.params.action;
             logbuf_append(KF_LV_W, KF_EVT_BLE_PAIR_DISP, KF_LINK_BLE,
                           0, 0, 0, (int32_t)act, 0);
@@ -1083,33 +1084,58 @@ void ble_svc_start(void)
         ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
 
         /* ---- BLE 配对 / 绑定（SMP） ----
-         * 🔴 采用 Just Works：sm_io_cap = NO_INPUT_OUTPUT，sm_mitm / sm_sc /
-         *    sm_bonding 全为 0，不产生 bond，安卓蓝牙列表里不显示「已连接」。
-         *    Android 8.0 起对 **HID 类** BLE 设备强制要求加密绑定，9.0~11 强制
-         *    HID 必须绑定，**12+ 还会严格校验 IO Capability**。
-         *    主机回 auth_req=0x2d（带 MITM 位）且设备为 NoInputNoOutput 时，
-         *    协商不出配对方式 → 30 秒超时 → "Pairing failed - prepare to
-         *    remove ACL" → 连接被拆掉，同时把主机的服务发现一起打断，
-         *    表现为「status=0、MTU 517，但 onServicesDiscovered 永不回调」。
+         * 🔴 原实现完全没配这几项，等于「不支持配对」：
+         *    Android 从系统设置点配对时设备不应答 → 配对失败；
+         *    不产生 bond → 安卓蓝牙列表里永远看不到「已连接」。
          *
-         * 🔴 DISPLAY_ONLY + 固定 6 位 Passkey 不可用：
-         *    Android 自身 io_cap = 4 = KeyboardDisplay；设备若用 KEYBOARD_ONLY
-         *    （纯输入方），双方都没有"显示"能力，SMP 协商不出配对方式，
-         *    enc_change.status = 0x404 = BLE_HS_SM_US_ERR(4) =
-         *    SMP_CONFIRM_VALUE_ERR，且全程不弹配对框。
-         *    静态配对码由固件直接提供给协议栈时设备方可扮演 DISPLAY_ONLY。
+         * 🔴 为什么从 NoInputNoOutput 改成 KeyboardOnly（2026-12-08 真机实测）：
          *
-         * 🔴 放弃链路级加密，改用 App 级访问密钥：NVS 存 ctrl_key，
-         *    见 handle_cmd 的 auth/setkey/delkey。未设密钥时完全开放；
-         *    设了密钥后，连接须先 auth 才受理文本/命令/OTA。
+         * Android 8.0 起对 **HID 类** BLE 设备强制要求加密绑定；9.0~11 强制 HID
+         * 必须绑定；**12+ 还会严格校验 IO Capability**。
+         *
+         * 之前的 NoInputNoOutput 走 Just Works，在 Android 13 上的实际表现是：
+         *   Android 回 auth_req=0x2d（带 MITM 位）→ 设备无输入能力、协商不出
+         *   配对方式 → 等 30 秒超时 → "Pairing failed - prepare to remove ACL"
+         *   → 连接被拆掉，同时把主机的服务发现一起打断。
+         * 症状就是「连上了 status=0、MTU 517，但 onServicesDiscovered 永不回调」。
+         *
+         * 改为 DISPLAY_ONLY + 固定 6 位 Passkey：
+         *   Android 会弹「输入 KeyFerry 的配对码」，用户输入 123456 → 绑定成功。
+         *   这条路在 Android 9~15 全版本可用，且比 Just Works 更安全。
+         *
+         * 🔴 为什么是 DISPLAY_ONLY 而不是 KEYBOARD_ONLY（2026-12-08 实测踩坑）：
+         *   Android 自己的 io_cap = 4 = KeyboardDisplay（既能显示也能输入）。
+         *   如果设备也用 KEYBOARD_ONLY（纯输入方），双方都是"输入方"、
+         *   没有一方"显示"，SMP 协商不出配对方式，最终
+         *   enc_change.status = 0x404 = BLE_HS_SM_US_ERR(4) = SMP_CONFIRM_VALUE_ERR
+         *   （配对码确认值校验失败），而且全程不会弹配对框。
+         *   设备必须扮演 DISPLAY_ONLY（显示方），由 Android 负责输入。
+         *   本设备没有屏幕，但静态配对码由固件直接提供给协议栈，
+         *   相当于"固件代替屏幕把码告诉了协议栈"，用户仍是在手机上输入。
+         *
+         * 其他项：
+         *   - sm_sc=1：LE Secure Connections（S3 支持；SC 下的 Passkey 更安全）
+         *   - sm_bonding=1：密钥存 NVS（CONFIG_BT_NIMBLE_MAX_BONDS=3），重连不再配对
+         *   - sm_mitm=1：Passkey 本身就是 MITM 保护，必须开
          */
         ble_hs_cfg.sm_io_cap      = BLE_HS_IO_NO_INPUT_OUTPUT;
         ble_hs_cfg.sm_mitm        = 0;   /* Just Works：不要 MITM */
-        /* 🔴 采用 Just Works（无配对码）。
+        /* 🔴 最终方案：Just Works（无配对码），2026-12-09 定论。
          *
-         * 强制走 SC 的发起方使用 NUMCMP（数字比对），其数字由双方 DHKey
-         * 派生，是规范行为，固件无法指定也拒绝不了 —— Passkey 在该类
-         * 主机上无解。日志 a2=13 即 sm_static_passkey=1 / sm_sc=0 的配置位。
+         * ---- 为什么放弃 Passkey ----
+         * 同一台设备、同一个固件，两台手机的配对变体不同：
+         *   - 小米平板 5 ：弹「输入配对码」，输 123456 → 成功 ✅
+         *   - 红米 K90    ：只显示一串数字 + 取消按钮，1~2 秒后配对失败 ❌
+         *
+         * 查协议栈确认（日志实测 a2=13，即 sm_static_passkey=1 / sm_sc=0）：
+         *   K90 作为发起方**强制走 SC**，即使我们 authreq 不带 SC 位。
+         *   SC 下的 NUMCMP（数字比对）其数字由双方 DHKey 派生，是规范行为，
+         *   固件无法指定、也拒绝不了 —— Passkey 在 K90 上无解。
+         *
+         * ---- 为什么 Just Works 可行 ----
+         * 2026-12-12：放弃「BLE 链路加密」（Just Works 谁都能配，且会破坏发送）。
+         * 改用 **App 级访问密钥**：NVS 存 ctrl_key，见 handle_cmd 的 auth/setkey/delkey。
+         * 未设密钥时完全开放；设了密钥后，连接须先 auth 才受理文本/命令/OTA。
          *
          * 🔴 必须同时关掉 static_passkey：它会把 sm_mitm 强置 1
          *    （见 ble_sm.c 的 ble_sm_configure_static_passkey），
@@ -1127,7 +1153,7 @@ void ble_svc_start(void)
         ble_svc_gap_device_name_set("KeyFerry");
         /* appearance：0x03C1 = HID Keyboard。让 Android 在系统蓝牙列表里
          * 按「输入设备」归类并显示连接状态；不设的话只当通用外设，列表里
-         * 不显示已连接。注意这只是外观提示，不影响自定义 GATT 服务。 */
+         * 不显示已连接。注意这只是外观提示，不影响我们的自定义 GATT 服务。 */
         ble_svc_gap_device_appearance_set(0x03C1);
 
         int rc = ble_gatts_count_cfg(s_gatt_svcs);
@@ -1140,9 +1166,9 @@ void ble_svc_start(void)
         }
         ble_store_config_init();
 
-        /* 🔴 不调用 ble_sm_configure_static_passkey()。
+        /* 🔴 不调用 ble_sm_configure_static_passkey()（2026-12-09 改 Just Works）。
          * 那个 API 内部会执行 `ble_hs_cfg.sm_mitm = 1`（见 ble_sm.c），
-         * 而 MITM=1 必然要求配对码 → 手机重新弹框 → 部分主机又走 NUMCMP 死循环。
+         * 而 MITM=1 必然要求配对码 → 手机重新弹框 → K90 又走 NUMCMP 死循环。
          * Just Works 的前提就是 mitm=0 + 无静态码。 */
 
         /* 诊断：把 SMP 最终配置打出来（保持这条，便于日后排查配对问题）。

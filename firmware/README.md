@@ -23,7 +23,7 @@
 | USB 复合设备 | ✅ 两套互斥配置：HID 键盘+鼠标 + CDC 串口（默认）／HID 键盘+鼠标 + MSC 只读盘（`usb_mode` 切换并重启），无感叹号 |
 | BLE 配对 | ✅ **Just Works**（无配对码、不绑定） |
 | 直接输入（ASCII） | ✅ **CapsLock 开/关大小写都正确**（LED 解析按 `report_id` 分支） |
-| 摆渡（中文） | ✅ 一条 PowerShell 命令把 U 盘文本送进剪贴板，不开窗口 |
+| 脚本模式（中文快贴） | ✅ 串口 / U 盘脚本把整段文本送剪贴板再粘贴，特殊键由设备 HID 直发 |
 | 免按键烧录 | ✅ 开机常连局域网，`kf_flash_auto.py` 一条命令 12-17 秒（视网段而定）完成 |
 | WiFi 断线重连 | ✅ 1s→2s→…→60s 指数退避 |
 | host 单测 | 本机尚未跑过（缺 C 编译器），命令见 §九 |
@@ -209,19 +209,19 @@ python firmware/tools/kf_ota.py
 
 ---
 
-## 四、两种搬运方式
+## 四、输入方式
 
-设备**没有任何物理按键**。两种方式都由 App 发送后自动发 `{"c":"go"}` 触发。
+设备**没有任何物理按键**。直接输入与脚本模式都由 App 发送后自动发 `{"c":"go"}` 触发。
 
 | 方式 | 编码 / 模板 | 行为 | 中文 |
 |---|---|---|---|
-| GBK（默认） | `W400\|{payload_direct}` + Alt+GBK 十进制码 | 逐字敲进当前光标处 | ✅ |
+| GBK 简体 | `W400\|{payload_direct}` + Alt+GBK 十进制码 | 逐字敲进当前光标处 | ✅ |
 | VUC | 同上，中文走微软拼音 `vuc` + 码点 | 逐字敲 | ✅ |
 | UNICODE | 同上，中文走 Alt+Unicode 码点 | 仅 RichEdit 3.0+ 控件 | ✅ |
-| 脚本串口 | `KFS.BAT`（CDC） | 整段文本写剪贴板 → `Ctrl+V` | ✅ |
-| 脚本 U 盘 | `KFU.BAT` + `KFU.PS1`（MSC） | 同上，特殊键段 SendKeys 直发 | ✅ |
+| 脚本串口 | `KF-COM.BAT`（CDC） | 整段文本写剪贴板 → `Ctrl+V` | ✅ |
+| 脚本 U 盘 | `KF-UFD.BAT` + `KF-UFD.PS1`（MSC） | 同上，特殊键段 SendKeys 直发 | ✅ |
 
-输入方式在 App 首页下拉选择，默认 GBK 直接输入；脚本模式为实验性，需 PC 端脚本配合。
+输入方式在 App 首页下拉选择，顺序为脚本串口（默认）/ 脚本U盘 / GBK 简体 / Unicode / VUC 拼音；脚本模式为实验性，需 PC 端脚本配合。
 
 摆渡实际做的事：**不打开任何窗口**，用
 `powershell -NoProfile -c "gc E:\KF.txt -Raw|scb"`
@@ -295,7 +295,7 @@ python firmware/tools/kf_ota.py
 
 HID 键盘只能发扫描码，中文由 App 侧编码成键序指令流，固件逐字发送：
 
-- **GBK（默认）**：Alt + 小键盘十进制 GBK 码（按系统代码页 936 解释）。
+- **GBK 简体**：Alt + 小键盘十进制 GBK 码（按系统代码页 936 解释）。
 - **VUC**：微软拼音 `vuc` + 十六进制码点 + 空格上屏。
 - **UNICODE**：Alt + 十进制 Unicode 码点，仅 RichEdit 3.0+ 控件可靠。
 
@@ -463,7 +463,7 @@ Just Works 的便利性远大于配对码带来的边际安全性。**
    🔴 **组件管理器重拉后补丁会丢，每次构建前都要跑**（`build-and-flash.ps1` 已自动调用）。
 2. **FAT12 几何**：`LBA0 引导 / LBA1–2 FAT / LBA3–4 根目录 / LBA5–111 数据`，
    按文件长度逐簇串 FAT 链（`KF.txt` 上限 34 簇 × 512B = 17,408B；固定区 2 个脚本
-   `KFU.BAT` 167B + `KFU.PS1` 5,255B 合计 5,422B = 12 簇）。
+   `KF-UFD.BAT` 170B + `KF-UFD.PS1` 5,258B 合计 5,428B = 12 簇）。
     根目录按 1 个扇区、数据区从 LBA4 起会与根目录第二扇区重叠。
 3. **根目录必须有卷标项**（attr `0x08`，名 `KEYFERRY   `）：只写 BPB 里的卷标，
    `vol` 会显示「无标签」。
@@ -506,7 +506,7 @@ Just Works 的便利性远大于配对码带来的边际安全性。**
 | `app_main.c` | 启动编排（含 LED 报告解析）+ `kf_switch_link()` 链路单选互斥 |
 | `protocol.h` / `event_codes.h` | 契约常量（平台无关，host 单测共用） |
 | `usb_device.c` | HID 复合描述符、键盘/鼠标 report、端点就绪轮询、LED 状态 |
-| `msc_ramdisk.c` | **56KB** 片内 SRAM FAT12 镜像、根目录仅 3 个文件（`KF.TXT` + `KFU.BAT` + `KFU.PS1`）、**SCSI WRITE 一律拒绝** |
+| `msc_ramdisk.c` | **56KB** 片内 SRAM FAT12 镜像、根目录仅 3 个文件（`KF.TXT` + `KF-UFD.BAT` + `KF-UFD.PS1`）、**SCSI WRITE 一律拒绝** |
 | `transport.c` | 契约 §1 **六步校验** → 写盘 → `READY(seq)`；`consume_ready(seq)` 比较后清除 |
 | `keyseq.c` | 键序模板展开、模式 A/B 分派、GO/CANCEL（`s_busy` 用 C11 原子 CAS） |
 | `ble_svc.c` | NimBLE GATT 8 特征、STATUS/CMD 分派、配对、广播看门狗、JSON 深度预检 |
@@ -541,7 +541,7 @@ Just Works 的便利性远大于配对码带来的边际安全性。**
 - `wifi_pass` / `token` 不进日志、不回读、不打印
 - **BLE 单次 ATT 写上限 = MTU−3 = 514 字节**，即一帧最多 **507 字节正文**；
   超过 507 字节必须分片（`transport.c` 的 `s_chunk_*` + App `Frame.buildChunk`）。
-  `max_len=4096` 在 BLE 链路上不可达，HTTP 入口能到 4KB，两条链路上限不一致
+  BLE 单帧 507 字节以上必须分片；HTTP 单次正文上限同 `KF_CONTENT_MAX_LEN_DEFAULT`（8192 字节）
 - `KF.txt` 强制 **UTF-8 带 BOM + CRLF**
 - 链路**单选互斥**：BLE 与热点不同时跑
 - HTTP 共 5 个端点：业务 4 个 `/api/text`、`/api/status`、`/api/log`、`/api/config`，

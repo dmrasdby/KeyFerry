@@ -45,12 +45,12 @@ import androidx.compose.ui.unit.sp
 /**
  * 药丸形液态玻璃导航栏（oil-ui 方向：安静的玻璃工具）。
  *
- * 玻璃导航实现约束：
+ * v0.9.3 修复（真机审查 P1）：
  * - Compose 原生没有 backdrop blur（graphicsLayer 的 RenderEffect 会把胶囊自身
- *   连图标文字一起糊掉，不是背景模糊），故用冷调高对比
+ *   连图标文字一起糊掉，不是背景模糊），故按评审的降级方案：冷调高对比
  *   磨砂渐变 + 顶部高光描边 + 投影 + 与底色拉开明度差的滑块
  * - 玻璃底色改成与页面 Surface 有明度差的冷调，浅色主题下不再白叠白
- * - 显式 contentAlignment = TopStart、Row.fillMaxHeight()，避免滑块与图标错位
+ * - 显式 contentAlignment = TopStart、Row.fillMaxHeight()，修复滑块与图标错位
  * - 标签 12.sp + maxLines=1，窄屏大字不再折行冲破胶囊
  * - 滑块与底色拉开明度差，选中态边界清楚
  */
@@ -66,10 +66,11 @@ fun GlassPillNav(
     val cs = MaterialTheme.colorScheme
     val isDark = cs.background.luminance() < 0.5f
 
-    // 🔴 颜色全部取自 MaterialTheme.colorScheme，保证换配色方案、
-    //    开壁纸取色时药丸与页面同步；写死色值会与页面格格不入。
+    // 🔴 颜色全部取自 MaterialTheme.colorScheme（2026-12-11 修「Tab 栏不跟主题配色」）。
+    //    之前这里写死了一套靛蓝（#4C5AA0 / #B9C6F0 等），
+    //    设置里换配色方案、开壁纸取色，药丸都还是那块靛蓝，与页面格格不入。
     //
-    //    角色分配：
+    //    现在：
     //      玻璃底 = surfaceContainer（调色板把它设成 surfaceVariant，卡片同色）
     //      描边   = outlineVariant（主题的轮廓色，深浅都成立）
     //      滑块   = primaryContainer（跟随主色）
@@ -172,7 +173,7 @@ fun GlassPillNav(
                         // 图标看起来就「偏上」。只挪图标，文字位置不动。
                         // offset 放在 size 外层：语义是「整个 22dp 盒子下移」，
                         // 不会出现内容画出自身布局边界。
-                        // 3dp 是与 12.sp 标签行高匹配的补偿值 ——
+                        // 3dp 是与 12.sp 标签行高实测配出来的补偿值 ——
                         // Column 垂直居中时，文字行盒比字形高、重心偏下，
                         // 不补这一下图标看起来就「偏上」。改字号要跟着调。
                         modifier = Modifier.offset(y = 3.dp).size(22.dp),

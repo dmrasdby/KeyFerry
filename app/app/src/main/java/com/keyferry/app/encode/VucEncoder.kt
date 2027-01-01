@@ -3,7 +3,7 @@ package com.keyferry.app.encode
 /**
  * VUC 编码器：把文本编成「微软拼音 vuc 键序」+ 特殊键令牌（纯 ASCII）。
  *
- * 微软拼音 vuc 的行为约束：
+ * 实测结论（2026-12-13，用户真机）：
  *   · 微软拼音的 `vuc<hex> ` **只对中文/非 ASCII 字符有效**，能正确上屏；
  *   · 对 ASCII（字母/数字/半角符号）**不转换**，会原样敲出来；
  *   · 因此不能把 ASCII 也编成 vuc（会原样输出 vucXXXX）。

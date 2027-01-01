@@ -78,15 +78,16 @@ bool kf_is_printable_ascii(const uint8_t *s, size_t n)
 size_t kf_build_kf_txt(const uint8_t *payload, size_t len,
                        uint8_t *out, size_t outcap)
 {
-    /* UTF-8 带 BOM。
+    /* UTF-8 带 BOM（2026-12-10 恢复）。
      *
-     * 去掉 BOM 配合 `type|clip` 会在真实运行框下把
-     * UTF-8 当 GBK 解码（详见 protocol.h 里 KF_PROFILE_CMD_P1 的数据表）。
-     * 档位命令使用 `[IO.File]::ReadAllText`，它走 .NET，
-     * **带不带 BOM 都能正确识别 UTF-8 并自动剥离**（两种编码都输出
+     * 中间试过去掉 BOM 配合 `type|clip`，但那条路在真实运行框下会把
+     * UTF-8 当 GBK 解码（详见 protocol.h 里 KF_PROFILE_CMD_P1 的实测表）。
+     * 现在档位命令改用 `[IO.File]::ReadAllText`，它走 .NET，
+     * **带不带 BOM 都能正确识别 UTF-8 并自动剥离**（实测两种都输出
      * 纯净的「中文ABC」，无 U+FEFF 残留）。
      *
-     * 带 BOM 的收益：人工用记事本打开 KF.txt 时不会乱码；命令链路零影响。 */
+     * 所以恢复 BOM 的收益是：人工用记事本打开 KF.txt 时不会乱码。
+     * 命令链路零影响。 */
     static const uint8_t bom[3] = { KF_UTF8_BOM_0, KF_UTF8_BOM_1, KF_UTF8_BOM_2 };
     if (!out || !payload || outcap < 3) {
         return 0;
@@ -223,7 +224,7 @@ int kf_transport_process(const uint8_t *buf, size_t total,
 #ifndef KEYFERRY_HOST_TEST
 
 /* BOM 3 字节 + 每个 LF 最多补一个 CR：最坏 3 + 2*max_len，再加余量。
- * 按 max_len+16 分配时，接近上限且含换行的内容会静默写盘失败。 */
+ * 之前按 max_len+16 分配，接近上限且含换行的内容会静默写盘失败（2026-12-08 审查）。 */
 #define KF_SCRATCH_CAP (3u + 2u * KF_CONTENT_MAX_LEN_DEFAULT + 16u)
 
 static kf_rx_state_t s_rx;
@@ -265,11 +266,11 @@ void transport_init(void)
     s_ready_payload_len = 0;
 }
 
-/* ---- 分片传输 ----
+/* ---- 分片传输（2026-12-10 新增）----
  *
  * 🔴 为什么需要：BLE 单次 ATT 写入上限 = MTU - 3。协商到 MTU 517 时
  *    一次最多写 514 字节，减去 7 字节帧头 = **507 字节正文**。
- *    payload=507（帧长 514）接受，payload=508（帧长 515）
+ *    实测确认：payload=507（帧长 514）接受，payload=508（帧长 515）
  *    立刻回 GATT 错误 0x0D Invalid Attribute Value Length。
  *    而契约内容上限是 4096 字节 —— BLE 链路上根本送不进来。
  *
@@ -411,15 +412,15 @@ const uint8_t *transport_ready_payload(size_t *len)
 
 /* 键序完成后回 IDLE。
  *
- * 🔴 必须带 expect_seq 做「比较后清除」。
+ * 🔴 必须带 expect_seq 做「比较后清除」（2026-12-10 修）。
  *
- * 无条件清 READY 不可行：键序执行期间（模式 B 敲 4KB 文本约 155 秒）
+ * 原来是无条件清 READY。但键序执行期间（模式 B 敲 4KB 文本约 155 秒）
  * App 完全可能发来新的一帧：text_input() 在 BLE 任务里把 s_rx.ready 置 true、
- * ready_seq 更新、s_ready_payload 覆盖。键序任务跑完时无条件清除
+ * ready_seq 更新、s_ready_payload 覆盖。旧任务跑完时无条件清除，
  * 会把**新帧的 READY 直接清掉** —— 新内容既没被敲出去、也不再是 READY 态，
  * 用户看到「发了新内容、状态回到 IDLE、什么都没发生」。
  *
- * 只有序号仍等于本任务处理的帧时才清除；若期间来了新帧，
+ * 现在只有序号仍等于本任务处理的帧时才清除；若期间来了新帧，
  * 保持 READY 不动，让调用方（或下一次 go）继续处理。 */
 void transport_consume_ready(uint32_t expect_seq)
 {

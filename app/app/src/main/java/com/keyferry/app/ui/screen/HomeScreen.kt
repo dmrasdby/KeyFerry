@@ -63,7 +63,7 @@ import kotlinx.coroutines.launch
  * 直接输入模板：等 400ms 让目标窗口取焦点，然后把「已编码的 ASCII 指令流」逐字敲出。
  * 必须与固件 protocol.h 的 KF_KEYSEQ_TPL_P4 保持一致；分享直达（ShareSender）也用它。
  *
- * 🔴 不用设备发 Ctrl+Space 切输入法
+ * 🔴 与旧版 `Ctrl+Space|W800|{payload}` 不同：不再尝试用设备发 Ctrl+Space 切输入法
  *    （物理扫描码才能切，HID 报告切不了），IME 状态由用户自己按当前「输入方式」准备：
  *    GBK/UNICODE 用英文输入法，VUC 用微软拼音中文态。
  */
@@ -72,8 +72,9 @@ const val DIRECT_TPL = "W400|{payload_direct}"
 /**
  * 高频主路径：紧凑状态条 + 输入方式 + 大输入框 + 单一主按钮 + 常用文本条。
  *
- * 结构约束：
- * - 工作模式为「输入方式」五种（含脚本模式）：3 种直接输入 + 2 种脚本模式。
+ * v0.9.52 重构（2026-12-13）：
+ * - 工作模式收敛成「输入方式」三选一（GBK / VUC / UNICODE），全部走直接输入。
+ * - 删除 CMD安装/CMD盘符/Helper 三档、盘符选择、U 盘开关等相关逻辑。
  * - 发送路径抽出为 [doSend]，既供「发送」按钮，也供设置页「一键测试」自动触发。
  *
  * 🔴 读剪贴板只在用户点按钮时发生，绝不后台监听（Android 10+ 禁止）。
@@ -150,7 +151,7 @@ fun HomeScreen(
     val bytes = text.text.toByteArray(Charsets.UTF_8)
     val maxLen by container.settings.maxLen.collectAsState(initial = Frame.MAX_LEN_DEFAULT)
 
-    // 输入方式（GBK / VUC / UNICODE），存 alt_enc 键。
+    // 输入方式（脚本串口 / 脚本U盘 / GBK / Unicode / VUC），存 alt_enc 键。
     val inputMethodKey by container.settings.altEnc.collectAsState(initial = Settings.DEFAULT_ALT_ENC)
     val inputMethod = InputMethod.fromKey(inputMethodKey)
 
@@ -352,12 +353,13 @@ fun HomeScreen(
                         )
                     }
                 },
-                modifier = Modifier.graphicsLayer { alpha = a3 },
+                modifier = Modifier.padding(top = 12.dp).graphicsLayer { alpha = a3 },
             )
         }
 
         Row(
-            Modifier.fillMaxWidth().padding(top = 12.dp).graphicsLayer { alpha = a2 },
+            Modifier.fillMaxWidth().padding(top = if (presets.isNotEmpty()) 2.dp else 12.dp)
+                .graphicsLayer { alpha = a2 },
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
         ) {

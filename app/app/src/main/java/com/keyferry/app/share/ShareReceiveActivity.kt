@@ -17,7 +17,7 @@ import com.keyferry.app.service.BleForegroundService
  *
  * 同时注册 ACTION_SEND（分享面板）与 ACTION_PROCESS_TEXT（选中文本浮动菜单）。
  *
- * 分享路径不绕过权限申请；缺权限时直接结束（不弹 Toast）。
+ * v0.9.3 修复：分享路径不再绕过权限申请；缺权限时直接结束（不弹 Toast）。
  */
 class ShareReceiveActivity : ComponentActivity() {
 
@@ -53,7 +53,7 @@ class ShareReceiveActivity : ComponentActivity() {
             putExtra(BleForegroundService.EXTRA_SHARE_TEXT, text)
         }
         // Android 12+ 后台 FGS 限制、Service 端异常都可能发生，必须兜住；
-        // 失败时不弹任何 Toast（程序内不弹提示气泡）。
+        // 失败时不弹任何 Toast（用户要求：程序内不弹 Toast）。
         try {
             startForegroundService(service)
         } catch (_: Exception) {

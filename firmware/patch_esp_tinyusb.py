@@ -5,7 +5,7 @@
 原因：esp_tinyusb v2.4 无条件把一批 tud_msc_*_cb 编译成**强符号**，而本项目用
 片内 SRAM RAM 盘（契约要求掉电即失、不留明文、只读），必须自己实现这些回调。
 其中 `tud_msc_test_unit_ready_cb` 是致命的一条：它按组件自己的 storage 句柄判断
-介质是否就绪，本项目没注册 storage，它就返回 false + MEDIUM_NOT_PRESENT，
+介质是否就绪，我们没注册 storage，它就返回 false + MEDIUM_NOT_PRESENT，
 Windows 于是把盘当成"无介质"，容量显示 0 字节、无法格式化、看不到 KF.txt。
 
 改法：把组件里这些回调统一加 `__attribute__((weak))`，本项目的强定义优先，
@@ -35,7 +35,7 @@ TARGETS = [
     # 🔴 get_maxlun 组件版默认返回 1（= LUN 总数，TinyUSB 内部再 -1 回给主机）。
     # 本项目也返回 1，但要能覆盖，所以仍需 weak 化。
     "uint8_t tud_msc_get_maxlun_cb(void)",
-    # 🔴 tud_msc_scsi_cb 不在本列表：
+    # 🔴 tud_msc_scsi_cb 已于 2026-12-10 从本列表移除：
     # 本项目的强定义放行 0x1E、其余返回 -1 且不设 sense key，
     # 而 0x1E 早被 TinyUSB proc_builtin_scsi 接管（是死代码），
     # 覆盖它只丢掉组件的 sense key 上报。改用组件 weak 实现即可。

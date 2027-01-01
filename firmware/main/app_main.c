@@ -44,9 +44,9 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
                            uint8_t const *buffer, uint16_t bufsize)
 {
     (void)instance;
-    /* 🔴 主机通过 HID OUTPUT report 下发键盘 LED 状态。
+    /* 🔴 主机通过 HID OUTPUT report 下发键盘 LED 状态（2026-12-10 修正）。
      *
-      * 🔴🔴 本设备用的是 TUD_HID_INOUT_DESCRIPTOR（带中断 OUT 端点），
+     * 🔴🔴 关键陷阱：本设备用的是 TUD_HID_INOUT_DESCRIPTOR（带中断 OUT 端点），
      *     且有两条完全不同的路径，缓冲区语义相反：
      *
      *   ① 中断 OUT 端点（Windows 的 kbdhid 走这条）：
@@ -58,12 +58,12 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
      *      hid_device.c:337-340 会剥掉 ID，
      *      report_id = 1，buffer[0] = 真正的 LED 位。
      *
-      * 无条件取 buffer[0] 会在路径①下把 s_leds 写成 0x01：
-      *   - caps_lock() = 0x01 & 0x02 = 恒 false → **CapsLock 补偿彻底失效**
-      *   - num_lock()  = 0x01 & 0x01 = 恒 true
-      * 日志中 `code=1000 a1=1 a2=2` 对应 report_id=0 的路径：
-      *   a1=1 是 Report ID、a2=2 是「ID + LED」两字节，不能据此判断
-      *   「NumLock 开、CapsLock 关」，此时并未读到 LED 位。
+     * 原实现无条件取 buffer[0]，于是在路径①下 s_leds 被写成 0x01：
+     *   - caps_lock() = 0x01 & 0x02 = 恒 false → **CapsLock 补偿彻底失效**
+     *   - num_lock()  = 0x01 & 0x01 = 恒 true
+     * 这正好解释了真机日志里 `code=1000 a1=1 a2=2`：
+     *   a1=1 是 Report ID、a2=2 是「ID + LED」两字节 —— 当时误判成
+     *   「NumLock 开、CapsLock 关」，其实压根没读到 LED。
      *
      * LED 位定义（USB HID 规范 + TinyUSB hid.h:380-384）：
      *   bit0 = NumLock, bit1 = CapsLock, bit2 = ScrollLock */
@@ -72,8 +72,8 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
             usb_device_set_led_state(buffer[1]);   /* 中断 OUT 端点：跳过 Report ID */
             /* 诊断：a1=实际 LED 位，a2=1 表示走的是中断 OUT 路径。
              * 排查 CapsLock 补偿时看这里：a1 的 bit1 就是 CapsLock。
-              * 诊断值不能记 buffer[0]（=Report ID=1），否则会把「读到 ID」
-              * 当成「NumLock 开、CapsLock 关」。 */
+             * 原来那条诊断记的是 buffer[0]（=Report ID=1），把「读到 ID」
+             * 误当成「NumLock 开、CapsLock 关」，是本次 bug 的误判源头。 */
             logbuf_append(KF_LV_I, KF_EVT_USB_ENUMERATED, KF_LINK_FW,
                           0, 0, 0, (int32_t)buffer[1], 1);
         } else if (bufsize >= 1) {
@@ -129,15 +129,15 @@ void app_main(void)
         }
     }
 
-    /* 🔴 必须在 cfg_init() 之后。
+    /* 🔴 必须在 cfg_init() 之后（2026-12-10 修）。
      *
-      * 本调用放在 cfg_init() 之前时，它内部要 nvs_open() —— 此时 NVS
-      * 还没初始化，nvs_open 返回 ESP_ERR_NVS_NOT_INITIALIZED，函数直接 return，
-      * REG_WRITE(RTC_CNTL_OPTION1_REG, 0) 永远执行不到。
+     * 原实现把本调用放在 cfg_init() 之前，而它内部要 nvs_open() —— 此时 NVS
+     * 还没初始化，nvs_open 返回 ESP_ERR_NVS_NOT_INITIALIZED，函数直接 return，
+     * REG_WRITE(RTC_CNTL_OPTION1_REG, 0) 永远执行不到。
      *
      * 后果：远程进过下载模式后，RTC 标志一直留着，每次复位都回下载模式，
      * 看起来像变砖，只有彻底断电（RTC 域失电）才能恢复。
-      * 这是 boot_loader.c 注释里描述的「变砖」现象的根因。 */
+     * 这正是 boot_loader.c 注释里描述的「变砖」现象的真实根因。 */
     kf_bootloader_clear_pending();
 
     logbuf_init();
@@ -154,12 +154,12 @@ void app_main(void)
     if (strcmp(link, "hotspot") == 0) { kf_switch_link(KF_LINK_HOTSPOT); }
     else                              { ble_svc_start(); }
 
-    /* 🔴 开机常连局域网（免按键烧录）。
-      *
-      * WiFi 只在 BLE 维护命令触发时才启动的话，每次烧录都要先让设备
-      * 进下载模式或先连 BLE，且 BLE 一断就无法烧录。
-      *
-      * 开机即用 NVS 里的凭据连局域网并保持，PC 直接 POST /api/ota。
+    /* 🔴 开机常连局域网（2026-12-09 新增，免按键烧录）。
+     *
+     * 背景：原来 WiFi 只在 BLE 维护命令触发时才启动，导致每次烧录都要
+     * 先让设备进下载模式或先连 BLE，很麻烦且一旦 BLE 断了就彻底没法烧。
+     *
+     * 现在开机就用 NVS 里的凭据连局域网并保持，PC 直接 POST /api/ota。
      * BLE 继续跑：CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y 已开启软件共存，
      * 两者可以同时工作（2.4G 分时，吞吐略有下降，对本项目无影响）。
      *

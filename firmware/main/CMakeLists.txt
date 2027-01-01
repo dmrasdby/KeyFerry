@@ -37,7 +37,7 @@ idf_component_register(
         freertos
 )
 
-# 🔴 收紧 cJSON 递归深度（按 cJSON 官方 README 对嵌入式场景的建议）。
+# 🔴 收紧 cJSON 递归深度（2026-12-10，按 cJSON 官方 README 对嵌入式场景的建议）。
 #
 # 背景：ESP-IDF 内置 cJSON 是递归下降解析器（parse_value → parse_object/array
 # → parse_value），深度只受 CJSON_NESTING_LIMIT 限制，默认 1000。

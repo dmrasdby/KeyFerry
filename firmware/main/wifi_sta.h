@@ -6,7 +6,7 @@
 
 /* 手机热点链路：ESP32 作 STA + HTTP server。
  * 🔴 只实现协议规范 §9 四个端点；不提供 /api/wifi，不传源码。
- * 🔴 mDNS 已移除：主动广播设备名和固件版本是净负面，
+ * 🔴 mDNS 已于 2026-12-10 移除：主动广播设备名和固件版本是净负面，
  *    PC 侧靠 BLE STATUS 的 ip 字段拿地址即可。 */
 
 void wifi_sta_start(void);
@@ -25,7 +25,7 @@ void wifi_sta_get_ip(char *out, size_t cap);
 int wifi_sta_start_lan_ota(const char *ssid, const char *pass);
 int  wifi_sta_provision(const char *ssid, const char *pass);
 
-/* ---- 常连模式（免按键烧录的基础） ----
+/* ---- 常连模式（2026-12-09 新增，免按键烧录的基础）----
  *
  * 开机调用：用 NVS 里的凭据连局域网并一直保持，同时打开 POST /api/ota。
  * BLE 继续跑（靠 CONFIG_ESP_COEX_SW_COEXIST_ENABLE 共存），不切链路。

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 明文仅用于用户在设置里显式配置的 WebDAV 地址或局域网固件维护，不访问外网服务。
-     Android 的 network-security-config 无法按网段放行，只能按域名，
-     故 base-config 放开明文；具体访问目标由用户配置决定。 -->
+<!-- 允许明文（本地/自建 WebDAV 可能用 http）；同时信任系统证书与用户自行安装的 CA，
+     方便连接使用自签证书的 HTTPS WebDAV。此处不做 trust-all，证书仍会校验。 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
+            <certificates src="user" />
         </trust-anchors>
     </base-config>
 </network-security-config>

@@ -80,22 +80,24 @@ fun AppNav(
     reduceMotion: Boolean,
 ) {
     var tab by remember { mutableIntStateOf(0) }
-    // 🔴 连接可用性在本层维护：自动连接循环在本层，
-    //    HomeScreen 只跑一次判定，不足以反映连接状态变化。
+    // 🔴 连接可用性提到这里（2026-12-12）：自动连接循环在本层，
+    //    HomeScreen 只跑一次判定，导致「连上了但首页仍显示未连接」。
     var linkState by remember { mutableStateOf(Transport.LinkState.DISCONNECTED) }
     // 点「需密钥」时要直达设置里的密钥输入
     var gotoKey by remember { mutableStateOf(false) }
-    // 🔴 待搬运文本由 AppNav 层持有：Tab 切换用的是 AnimatedContent，切走时
-    //    HomeScreen 整个离开组合，其 rememberSaveable 不会保留 → 文本丢失。
-    //    上提后切 Tab 不丢。
+    // 🔴 待搬运文本上提到 AppNav 层（2026-12-12）。原来在 HomeScreen 里用
+    //    rememberSaveable，但 Tab 切换用的是 AnimatedContent，切走时 HomeScreen
+    //    整个离开组合，其 rememberSaveable 不会保留 → 文本丢失。上提后切 Tab 不丢。
     var homeText by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
 
-    // 🔴 自动连接 + 断线重连：App 启动后主动建立连接，断线后自动重试，
-    // 无需手动进入连接页。
+    // 🔴 自动连接 + 断线重连。
+    // 原实现完全没有这段 —— App 打开后永远是「未连接设备」，用户必须手动
+    // 切到「连接」页再点按钮，且断线后不会自愈。这是 App↔设备「配合不上」
+    // 最直接的原因。
     val context = LocalContext.current
     LaunchedEffect(permissionsGranted) {
         if (!permissionsGranted) return@LaunchedEffect
@@ -116,7 +118,8 @@ fun AppNav(
             linkState = bt?.linkState ?: Transport.LinkState.DISCONNECTED
             if (connected) {
                 // 🔴 掉线要尽快反映到界面（设备关机 / 蓝牙关闭 / 走出范围）：
-                //    READY 与被锁状态统一 2 秒复查一次，掉线可及时反映到界面。
+                //    原实现 READY 时固定睡 15 秒才复查，用户看到「已连接」却其实早断了。
+                //    现在统一 2 秒复查一次；被锁时也 2 秒，足够及时。
                 kotlinx.coroutines.delay(2_000)
                 val alive = runCatching {
                     (container.ble as? BleTransport)?.isConnectedNow()
@@ -140,19 +143,32 @@ fun AppNav(
     //   收起来后这块空间留给底栏。
     // WindowInsets.ime 是 @Composable 属性，必须在组合里先取出来。
     // 🔴 它的 getBottom() 是逐帧变化的 State：**不要在组合里读**。
-    //    在组合里读会触发额外的组合/布局；由 bottomInsetMax 在 **layout 阶段**读，
+    //    第 1、2 版在组合里读（先用 derivedStateOf 折成布尔）都会触发
+    //    额外的组合/布局；现在改由 bottomInsetMax 在 **layout 阶段**读，
     //    只重新测量、不重组。详见 bottomInsetMax 的说明。
     val imeInsets = WindowInsets.ime
 
 
-    // 🔴 Tab 栏在键盘开合时保持常驻、固定，不隐藏、不位移、不淡入淡出。
+    // 🔴 Tab 栏在键盘开合时「什么都不做」—— 不隐藏、不位移、不淡入淡出。
+    //    （2026-12-11 第四版，前三次都改错了地方。）
     //
-    //    药丸固定在屏幕底部，键盘是系统窗口、盖在 App 之上：键盘弹起时
-    //    药丸自然被盖住，收起时自然露出，无需处理可见性。手动切换 alpha
-    //    会引入状态切换与重组，表现为「从消失再出现」。
-    //    全程零状态切换、零重组、零图层重建。
+    //   历史：
+    //     第 1 版 用 animateFloatAsState 淡入淡出 → 用户说卡
+    //     第 2 版 改成瞬时 alpha 0/1         → 用户说还是「从消失再出现」
+    //     第 3 版 把 imePadding 从 Box 挪到内容区 → 位移没了，但仍有闪烁
+    //     第 4 版（现在）：连隐藏都去掉
     //
-    //   底部留白见下面的 bottomInsetMax。
+    //   为什么隐藏是多余的：
+    //     第 3 版之后，药丸固定在屏幕底部，而键盘是系统窗口、盖在 App 之上。
+    //     键盘弹起时药丸就在键盘**底下**，用户本来就看不见它。
+    //     我们却还在手动把它 alpha 设成 0 ——
+    //     于是键盘收起时它从「被我们藏起来」变成「显示」，
+    //     这个切换就是用户看到的「从消失再出现」。
+    //
+    //     现在彻底不碰可见性：键盘盖住时自然看不见，键盘收起时自然露出来，
+    //     全程零状态切换、零重组、零图层重建。
+    //
+    //   底部留白（2026-12-11 第五版）：见下面的 bottomInsetMax。
     val pillReserve = PILL_TOTAL + navBarBottomDp
 
     // 🔴 外层 Box 不挂 imePadding —— 挂了它，整个 Box（含药丸）会被键盘挤压。
@@ -161,14 +177,14 @@ fun AppNav(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                // 🔴 内容区底部留白 = max(键盘高度, Tab 栏总高)。
+                // 🔴 内容区底部留白 = max(键盘高度, Tab 栏总高)（2026-12-11 第五版）。
                 //    为什么不用 imePadding() + padding(bottomPad) 两个修饰符：
                 //      imePadding() 的收缩是**带动画**的（系统 IME 动画逐帧给值），
                 //      而 bottomPad 用布尔驱动是**跳变**。
                 //      键盘收起时 imePadding 还在慢慢变小、bottomPad 已经瞬间变 84dp，
                 //      两者相加把内容顶上去一截 → 发送键/读剪贴板**闪到 Tab 栏下方**，
                 //      下一帧 imePadding 收完才回到原位。
-                //    合并成一个值、在 layout 阶段算，天然同步：
+                //    现在合并成一个值、在 layout 阶段算，天然同步：
                 //      键盘弹起（ime 300dp）：留 300 ✓ 内容避开键盘
                 //      键盘半收（ime 40dp）：留 84 ✓ 正好是 Tab 栏高度
                 //      键盘收起（ime 0）：留 84 ✓ 内容不被 Tab 栏压住
@@ -211,9 +227,9 @@ fun AppNav(
         }
 
         // Snackbar 抬到「药丸导航 / 键盘」之上，保证键盘弹起时也看得到。
-        // 🔴 .imePadding() 会被键盘挡住（看不到），改用与内容区同一套
+        // 🔴 原来用 .imePadding() 实测会被键盘挡住（看不到），改用与内容区同一套
         //    IME 读数抬升（layout 阶段读 ime.getBottom，只重测量、不重组）。
-        // 程序内不弹提示气泡（Toast 与 Snackbar 都不渲染内容）。
+        // 用户要求：程序内不弹任何提示气泡（Toast 与 Snackbar 都关掉）。
         // SnackbarHost 仍保留 —— 这样 showSnackbar 的消息会按自身时长正常消费/超时，
         // 不会让调用方协程一直挂起；但内容渲染为空，屏幕上什么都不显示。
         SnackbarHost(
@@ -223,10 +239,10 @@ fun AppNav(
                 .aboveBottomBars(pillReserve + 12.dp, imeInsets),
         ) { }
 
-        // 🔴 常驻、固定、无状态切换。
+        // 🔴 常驻、固定、无状态切换（2026-12-11 第四版）。
         //    · 不用 if 包起来 —— 那会让它在键盘收起时销毁重建
         //    · 不挂 graphicsLayer alpha —— 那是「消失再出现」的来源
-        //    · 位置固定在屏幕底部，键盘弹起时被系统键盘盖住，无需额外处理
+        //    · 位置固定在屏幕底部，键盘弹起时被系统键盘盖住，不需要我们操心
         GlassPillNav(
             items = tabs(),
             selected = tab,

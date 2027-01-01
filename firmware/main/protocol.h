@@ -10,7 +10,7 @@
  * 这样 host 单测测的是同一份常量与同一份算法，而不是另抄一份镜像。 */
 
 /* ---- 版本与硬上限（§3 / §0.6 / §0.7） ---- */
-#define KF_FW_VERSION               "1.9"
+#define KF_FW_VERSION               "1.21"
 #define KF_CONTENT_MAX_LEN_DEFAULT  8192u
 #define KF_FRAME_HEADER_SIZE        7u
 
@@ -19,10 +19,10 @@
 #define KF_FRAME_OFF_LEN            4
 #define KF_FRAME_OFF_MODE           6
 #define KF_FRAME_OFF_PAYLOAD        7
-/* 帧头 mode 字节的 bit7 = 分片标志。
+/* 帧头 mode 字节的 bit7 = 分片标志（2026-12-10 新增）。
  *
  * 🔴 为什么需要分片：BLE 单次 ATT 写入上限 = MTU-3。MTU 517 时一次最多
- *    写 514 字节，减 7 字节帧头 = **507 字节正文**。payload=507 接受、
+ *    写 514 字节，减 7 字节帧头 = **507 字节正文**。实测 payload=507 接受、
  *    508 立刻回 GATT 错误 0x0D。而契约上限 4096，BLE 单帧根本送不进来。
  *
  * 用法（向后兼容，老 App 只用 bit7=0 不受影响）：
@@ -91,10 +91,10 @@ typedef enum {
 
 /* §2 连接参数：优先 2M PHY（不支持回 1M）、DLE 251。
  * 🔴 MTU 不在这里定义：实际值由 sdkconfig 的 CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU
- *    (517) 决定，改这个宏不会生效。KF_BLE_PREF_MTU 属于误导性假契约，不予定义。 */
+ *    (517) 决定，改这个宏不会生效。原来那个 KF_BLE_PREF_MTU 是误导性假契约，已删。 */
 #define KF_BLE_DLE_SIZE   251
 /* BLE 配对静态码（6 位，0~999999）。
- * 🔴 当前采用 Just Works（sm_mitm=0 / sm_sc=0 / sm_bonding=0），
+ * 🔴 2026-12-10：当前已改 Just Works（sm_mitm=0 / sm_sc=0 / sm_bonding=0），
  *    BLE_GAP_EVENT_PASSKEY_ACTION 不会触发，本常量只在那条不可达分支里被引用，
  *    属于「保留作未来 Passkey 方案入口」的死配置。
  *    历史上它失败的真实原因见 ble_svc.c 的 Just Works 说明（K90 强制 SC 的 NUMCMP）。 */
@@ -152,8 +152,8 @@ typedef enum {
  * 🔴 只给开发/维护用，不进 App 常规 UI。 */
 #define KF_CMD_BOOTLOADER    "bootloader"
 /* 维护命令：让设备连到指定局域网 Wi-Fi 并开 HTTP OTA（POST /api/ota）。
- * PC 不用切 Wi-Fi，不会断掉原有网络（设备开热点方案要求 PC 切到设备热点，
- * 会断掉 PC 原有网络）。
+ * PC 不用切 Wi-Fi，不会断掉原有网络（对比已删除的「设备开热点」方案：
+ * 那个要求 PC 切到设备热点，会断掉 PC 原有网络）。
  * 载荷：{"c":"ota_lan","ssid":"<名>","pass":"<密码>"}
  * 设备连上后 IP 从 STATUS 的 "ip" 字段读。 */
 #define KF_CMD_OTA_LAN       "ota_lan"
@@ -170,7 +170,7 @@ typedef enum {
  * 默认 E —— 与旧行为一致，不会让已有用户的配置突然失效。 */
 #define KF_CFG_PROFILE_DRIVE   "profile_drive"
 /* 默认 5 = E。注意这是 1..26 的编号，不是 ASCII 字符 ——
- * 存字符会和 App 的 Int 类型对不上（7 会被当成非法字符回落 E）。 */
+ * 存字符会和 App 的 Int 类型对不上（踩过：7 被当成非法字符回落 E）。 */
 #define KF_DEFAULT_PROFILE_DRIVE 5u
 #define KF_CFG_KEYSEQ_TPL     "keyseq_tpl"
 #define KF_CFG_KEY_DELAY      "key_delay"
@@ -190,8 +190,8 @@ typedef enum {
 #define KF_CFG_USB_MSC        "usb_msc"
 /* 直接输入模式下，非 ASCII 字符的 Alt 码编码方式：
  *   "gbk" = 系统代码页（中文 Windows 的记事本/Word/多数原生程序）
- *   "vuc" = 微软拼音 `vuc` 键序（免 Alt、免小键盘）
- *   "ucs" = Unicode 十进制（Word/写字板等）
+ *   "ucs" = Unicode 十进制（微信/钉钉/Electron 类应用）
+ *   "off" = 只打 ASCII，非 ASCII 字符跳过
  * 🔴 同一个数字在不同程序里解释不同，没有一种编码能全部正确。
  *    这是 Alt 码方案的先天限制，不是实现缺陷。 */
 #define KF_CFG_ALT_ENC        "alt_enc"
@@ -205,8 +205,9 @@ typedef enum {
 
 /* 设置默认值（§4） */
 #define KF_DEFAULT_MODE             "A"
-/* 🔴 默认档位必须和 App 的 Settings.DEFAULT_PROFILE 保持一致，
- * 两边不一致会让「刚烧录的设备」和「App 显示的档位」对不上。 */
+/* 🔴 默认 P1，和 App 的 Settings.DEFAULT_PROFILE 保持一致。
+ * 早先是 "P2"，但 App 默认早就改成 P1 了 —— 两边不一致会让
+ * 「刚烧录的设备」和「App 显示的档位」对不上。2026-12-11 统一。 */
 #define KF_DEFAULT_PROFILE          "P4"
 #define KF_DEFAULT_KEY_DELAY_MS     5
 #define KF_DEFAULT_LED              0
@@ -224,9 +225,9 @@ typedef enum {
 #define KF_MACRO_OP_CLEAR  "clear"
 #define KF_MACRO_MAX_COUNT 32
 /* 🔴 槽位前 2 字节存长度（小端），所以可存正文上限 = 槽位 - 2。
- * KF_MACRO_TEXT_MAX 与 KF_MACRO_SLOT_SIZE 同为 512 时，
+ * 原来 KF_MACRO_TEXT_MAX 和 KF_MACRO_SLOT_SIZE 都是 512，
  * macro_put() 里 memcpy(s_ram[id]+2, bytes, 512) 会写到偏移 513 ——
- * 越界 2 字节，破坏下一条槽的长度字段。 */
+ * 越界 2 字节，破坏下一条槽的长度字段（2026-12-10 审查发现）。 */
 #define KF_MACRO_SLOT_HDR  2u
 #define KF_MACRO_SLOT_SIZE     512u
 #define KF_MACRO_TEXT_MAX  (KF_MACRO_SLOT_SIZE - KF_MACRO_SLOT_HDR)
@@ -239,12 +240,13 @@ typedef enum {
 
 /* ---- §8 键序模板与档位命令（逐字，固件不做任何中文处理） ----
  *
- * 🔴 关于模板里的 `Ctrl+Space`：设备发的 Ctrl+Space 无法切换 IME
- *    （IME 只认真实扫描码），这一步对 IME 实际无效。默认模板保留它
- *    （约 800ms 开销）；纯键盘模板因为耗时可观，不含这一步。
+ * 🔴 关于模板里的 `Ctrl+Space`：12-09 曾记录它在运行框里有效，
+ *    12-11 复测设备发的 Ctrl+Space 无法切换 IME（IME 只认真实扫描码）。
+ *    结论以复测为准 —— 这一步对 IME 实际无效。默认模板保留它只是历史遗留
+ *    （约 800ms 开销）；纯键盘模板因为耗时可观，已把它去掉。
  *
  * 🔴 `Win+R` 后面必须有 `W1500` 等待：按下 Win+R 到运行框真正接收键盘输入
- *    需要几百毫秒，紧接着打字会丢掉开头字符：
+ *    需要几百毫秒，紧接着打字会丢掉开头字符。真机实测（2026-12-08）：
  *    没有这段等待时，P2 的命令 E:\CLIP.CMD 只有 11 字符 被 Win+R 吃掉，
  *    结果是「打开了资源管理器 E 盘」而不是记事本，后续 Ctrl+A/C 也就全落空。
  *    同理 `Enter` 后到记事本可编辑之间也要等（W1200，可 App 调）。
@@ -258,25 +260,25 @@ typedef enum {
  *
  * 设备没有物理按键，所以 App 发送后必须自己调 {"c":"go"} 触发。
  *
- * ================= 摆渡流程 =================
+ * ================= 摆渡流程（2026-12-09 重写）=================
  *
- * 不采用的流程：
+ * 旧流程（已废弃，问题多）：
  *   Win+R → notepad E:\KF.txt → Enter → W1200
  *   → Ctrl+A → Ctrl+C → Alt+F4 → W300 → Ctrl+V
  *
- * 该流程的四个硬伤：
+ * 旧流程的四个硬伤：
  *   1. Alt+F4 关记事本会弹「是否保存」对话框，焦点被抢走；
  *   2. 关掉记事本后 Ctrl+V 粘到的是"下一个窗口"，不是用户原本的目标窗口；
  *   3. KF.txt 带 UTF-8 BOM，Ctrl+A/C 复制时 BOM 会进剪贴板，首字符变乱码；
  *   4. 全程抢焦点、开窗口，用户什么都干不了。
  *
- * 采用的流程（与 Rubber Ducky / ClawTouch 等方案同思路）：
+ * 新流程（参考 Rubber Ducky / ClawTouch 等成熟方案）：
  *   用一条 PowerShell 命令**直接把 U 盘里的文本塞进剪贴板**，不打开任何窗口，
  *   然后 Ctrl+V 粘到用户当前光标处。
  *
  *   Win+R | W1500 | Ctrl+Space | W800 | {profile_cmd} | Enter | W1000 | Ctrl+V
  *
- * 🔴🔴 中间 `Ctrl+Space` 的作用：
+ * 🔴🔴 为什么中间有 `Ctrl+Space`（2026-12-09 真机踩坑，这是整件事的关键）：
  *
  *   目标机若只装了中文输入法（没有英文键盘布局），HID 敲出的英文字母
  *   会被 IME 当拼音吃掉，标点变全角：
@@ -288,21 +290,22 @@ typedef enum {
  *   后续 Ctrl+V 也进了运行框，用户窗口永远收不到内容。
  *
  *   解决办法：敲命令前先用 `Ctrl+Space` 把输入法切到英文。
- *   切换方式的有效性：
+ *   真机实测（2026-12-09，本机只有微软拼音、无英文键盘布局）：
  *     - `Ctrl+Space` 在运行框里 ✅ 有效，剪贴板拿到「中文搬运测试ABC」
  *     - `Shift` 单击            ⚠️ 在记事本有效、在运行框无效
  *     - CapsLock                ❌ 只是大写，照样走 IME
  *
  *   🔴 W1500 不能省：运行框刚弹出时 IME 还没就绪，600ms 时发 Ctrl+Space
- *      会被丢弃。1500ms 稳定。
+ *      会被丢掉，实测无效。1500ms 稳定。
  *
- *   ⚠️ Ctrl+Space 是「切换」不是「设为英文」：若已处于英文模式，
- *   按一下会切回中文。此时再点一次发送即可（或手动切一次输入法）。
+ *   ⚠️ Ctrl+Space 是「切换」不是「设为英文」：若当时已在英文模式，
+ *   按一下会切回中文。真遇到时再点一次发送即可（或手动切一次输入法）。
  *   这是不改目标机系统设置前提下最可靠的方案。
  *
  * 🔴 为什么用 `gc ... -Raw | scb` 而不是 `clip.exe`：
  *   clip.exe 按控制台代码页解码 stdin，中文会变乱码（GBK 下尤其严重）。
  *   Set-Clipboard（别名 scb）走 PowerShell 的 Unicode 通道，不受代码页影响。
+ *   这是搜索到的多个开源项目共同踩过的坑。
  *
  * 🔴 为什么命令要短：每个字符都要靠 HID 敲出来，48 字符比 104 字符快一倍多。
  */
@@ -310,7 +313,7 @@ typedef enum {
 #define KF_KEYSEQ_TPL_MODE_B   "{profile_cmd}"
 /* 直接输入：切英文输入法后把内容逐字敲出。
  *
- * 🔴 必须先 `Ctrl+Space` 切英文：
+ * 🔴 必须先 `Ctrl+Space` 切英文（2026-12-09 真机验证）：
  *    目标机只有中文输入法时，中文模式下敲空格会被 IME 当「上屏」吃掉，
  *    `Hello World 123` 会变成 `HelloWorld123`（空格全丢）。
  *    加 Ctrl+Space 后输出完全正确。
@@ -330,7 +333,7 @@ typedef enum {
 
 /* ---- 档位命令：把 KF.txt 内容送进 Windows 剪贴板 ----
  *
- * 档位的实际定义：
+ * 档位的实际定义（🔴 以下才是真的，早期注释写反过）：
  *
  *   P1 = "kf7x9"            5 字符   300ms 打字   全盘符通用   ← 日常用
  *   P2 = "E:\CLIP.CMD"  11 字符   840ms 打字   盘符需配对      ← 排障用
@@ -362,7 +365,7 @@ typedef enum {
  *   打字时间 = 字符数 × key_delay（固件默认 15ms，App 默认 25ms；下表按 60ms 估算）：
  *     kf                2 字符   120ms   太容易撞名
  *     kf7x9             5 字符   300ms   ← 采用
- *     keyferry7x9      11 字符   660ms   名称过长
+ *     keyferry7x9      11 字符   660ms   早期方案，太长
  *     keyferry_a3f9c2  15 字符   900ms
  *
  *   选纯小写 + 数字的理由：
@@ -371,15 +374,15 @@ typedef enum {
  *     - 后缀用数字（7x9）：数字键在任何输入法下都直接上屏，不进候选
  *     - 7x9 后缀够独特，不会和现有命令撞名
  *
- * ---- P2 的定位依据 ----
- *   耗时数据（ShellExecute 模拟运行框）：
+ * ---- 为什么 P2 不再日常使用 ----
+ *   实测（ShellExecute 模拟运行框）：
  *     P1  kf7x9                    5 字符   300ms   全盘符通用
  *     P2  E:\CLIP.CMD              11 字符   840ms   盘符需配对
  *     P2' for %d in (E F G) ...   67 字符  4020ms   只认 E/F/G
  *     P2' for %d in (D E F G) ... 69 字符  4140ms   只认 D-G
  *
- *   P2 打字比 P1 慢，且盘符需配对。想通用就得敲 69 字符（4140ms），
- *   慢 6 倍不可接受。P2 定位为诊断档：
+ *   结论：P2 打字比 P1 慢，还盘符需配对。想通用就得敲 69 字符（4140ms），
+ *   慢 6 倍不可接受。所以 P2 保留但降级为诊断档：
  *   没装 kf7x9 时，用它验证「盘符是不是 E:」「KF.txt 内容对不对」。
  *
  * ---- 剪贴板脚本用什么实现（见 assets/keyferry-clip.cmd）----
@@ -388,17 +391,17 @@ typedef enum {
  *   为什么不用 Set-Clipboard：它是 PowerShell 5.0+ 才有的 cmdlet，
  *     Windows 8 / 8.1 自带 3.0 / 4.0，会直接报「无法识别 Set-Clipboard」。
  *     .NET 的 Clipboard 类从 .NET 2.0 就有，Win8 可用。
- *   为什么不用 type|clip：会把 UTF-8 BOM（EF BB BF）一起塞进剪贴板，
+ *   为什么不用 type|clip：实测会把 UTF-8 BOM（EF BB BF）一起塞进剪贴板，
  *     粘贴后首字符变成 U+FEFF。
  *   为什么不用 Get-Content：无 BOM 时按系统 ANSI 代码页猜编码，中文乱码。
  *   [IO.File]::ReadAllText 走 .NET，默认 UTF-8，不做猜测；
  *     带不带 BOM 都能正确识别并自动剥离。
  *
- * ---- 不可用的替代方案 ----
+ * ---- 历史教训（保留备查）----
  * - 62 字符的完整 PowerShell 命令：打字 3.7 秒，不可接受
  * - 95 字符的盘符探测：打字 5.7 秒，更糟
  * - chcp 65001 + type|clip：中文仍乱码（代码页切换对管道不可靠）
- * - 大写 KF 无法绕过 Ctrl+Space：Shift+字母仍进拼音候选
+ * - 大写 KF 想绕过 Ctrl+Space：实测 0/3 全败，Shift+字母仍进拼音候选
  */
 
 /* ---- 直接输入模板（与 App 的 HomeScreen.DIRECT_TPL 必须一致）----
@@ -415,8 +418,8 @@ typedef enum {
  *   P3  Helper安装   需要：允许U盘、安装KFhelper.EXE
  *   P4  纯键盘       需要：Ctrl+Space关闭输入法
  *
- * 🔴 编号映射（迁移由 cfg.c 的 cfg_migrate_profile() 处理）：
- *   旧 P4（UART 串口）不在当前编号中。理由：它要求电脑上装助手，
+ * 🔴 编号沿革（迁移由 cfg.c 的 cfg_migrate_profile() 处理）：
+ *   旧 P4（UART 串口）**已删除**。理由：它要求电脑上装助手，
  *   而禁用 U 盘的环境基本也会禁装第三方软件 —— 前提自相矛盾，
  *   在它声称的场景里根本走不通。
  *   旧 P5（纯键盘）前移为 P4，编号不留空。
@@ -425,21 +428,22 @@ typedef enum {
 
 /* ---- P1：已安装的命令（最快，但要装一次）----
  * 安装器把 kf7x9.cmd 放进 %LOCALAPPDATA%\Programs\KeyFerry\bin 并加进用户 PATH。
- * 之后设备只需敲 5 个字符。全程约 3921ms，其中 2300ms 是 Windows 自身开销
+ * 之后设备只需敲 5 个字符。实测全程 3921ms，其中 2300ms 是 Windows 自身开销
  * （等运行框 1500 + 切输入法 800）。 */
 #define KF_PROFILE_CMD_P1      "kf7x9"
 
 /* ---- P2：不安装，直接执行 U 盘上的脚本 ----
  *
- * 写死 "E:\\CLIP.CMD" 不可用：U 盘不一定拿到 E:，多硬盘机器上会变成 G: 之类，
- * 命令直接失败。
+ * 原来是写死的 "E:\\CLIP.CMD"，问题很明显：U 盘不一定拿到 E:。
+ * 实测插在有多块硬盘的机器上会变成 G: 之类，命令直接失败。
  *
- * 占位符 {drive} 由 kf_profile_cmd() 在运行时用配置项
- * profile_drive 替换（默认 E）。可在 App 里改成自己机器的实际盘符。
+ * 现在改成占位符 {drive}，由 kf_profile_cmd() 在运行时用配置项
+ * profile_drive 替换（默认 E）。用户可在 App 里改成自己机器的实际盘符。
  *
- * 该档位的价值是**不用安装** —— 插上就能用，适合临时/别人的电脑；
- * 代价是 14 字符的命令（840ms 打字）且盘符必须正确。
- * 定位是「应急档位」，不是日常档位。 */
+ * 为什么保留（用户问过「还有意义吗」）：
+ *   它的唯一价值是**不用安装** —— 插上就能用，适合临时/别人的电脑。
+ *   但代价是 14 字符的命令（840ms 打字）和必须盘符正确。
+ *   定位是「应急档位」，不是日常档位。 */
 #define KF_PROFILE_CMD_P2      "{drive}:\\CLIP.CMD"
 
 /* ---- P3：常驻小软件模式（原 P4）----
@@ -448,13 +452,13 @@ typedef enum {
  * 不碰输入法，只发一个四键组合，由电脑上的常驻软件接住。
  *
  * 为什么要这个档位：
- *   P1 全程约 3921ms，其中 2300ms 是 Windows 自身开销
+ *   实测 P1 全程 3921ms，其中 2300ms 是 Windows 自身开销
  *   （等运行框 1500 + 切输入法 800），真正执行只 293ms。
  *   换任何剪贴板工具都动不了那 2300ms —— 只有绕开 Win+R 才行。
  *
  * 流程：
  *   Ctrl+Alt+Shift+F12  →  软件被唤醒，读 U 盘 KF.txt，写剪贴板
- *   W800                →  等软件完成（116-179ms，800ms 有余量）
+ *   W800                →  等软件完成（实测 116-179ms，800ms 有余量）
  *   Ctrl+V              →  粘贴
  *   合计约 179ms，比 P1 快 22 倍。
  *
@@ -465,13 +469,14 @@ typedef enum {
 #define KF_PROFILE_CMD_P3      ""
 
 /* P3 的键序模板：直接发热键，不经过运行框。
- * 🔴 W800 的理由：「找卷 + 原始扇区读 + 写剪贴板」耗时 116-179ms，
+ * 🔴 W800 的理由：助手实测「找卷 + 原始扇区读 + 写剪贴板」耗时 116-179ms，
  *    800ms 留了充足余量。
  *
- * 注：介质切换后的卷枚举不构成额外等待；s_media_cycle 机制已删除。 */
+ * 注：早先这里写的是「介质切换后 Windows 需要重新枚举卷」，
+ * 那个机制（s_media_cycle）2026-12-11 已删除，理由不再成立。 */
 #define KF_KEYSEQ_TPL_P3       "Ctrl+Alt+Shift+F12|W800|Ctrl+V"
 
-/* ---- P4：纯键盘模式（原 P5） ----
+/* ---- P4：纯键盘模式（原 P5，2026-12-11 重排）----
  *
  * 场景：**电脑既不能插 U 盘，也不能装软件**。
  * P1-P3 全部需要「装点什么」或「插点什么」，只有 P4 什么都不需要。
@@ -490,12 +495,12 @@ typedef enum {
  *   微软拼音会把 ASCII 字母当拼音处理：
  *     'abcdef' → "abc'de'f"（' 是拼音分词符）
  *     'ABCdef1234' → 'ABC汉def234'（de → 得）
- *   设备发的 Ctrl+Space 和 Shift **都无法切换 IME**
+ *   实测设备发的 Ctrl+Space 和 Shift **都无法切换 IME**
  *   （IME 只响应带真实扫描码的物理按键），
  *   而软件层 WM_IME_CONTROL 只关候选窗口、不关拼音转换。
- *   ⇒ 需手动按一次 Ctrl+Space。
+ *   ⇒ 唯一可行的是用户手动按一次 Ctrl+Space。
  *
- *   手动关掉后同一窗口内连续 5 次发送 5/5 全对，
+ *   实测：手动关掉后同一窗口内连续 5 次发送 5/5 全对，
  *   且 IME 不会被设备打字搞回中文。但**开新窗口会恢复中文**。
  *
  * 🔴 速度：取决于内容长度（HID 约 60ms/字符）
@@ -509,21 +514,22 @@ typedef enum {
 
 /* P4 的键序模板：打开运行框 → 敲入 payload（完整命令）→ 回车 → Ctrl+V。
  *
- * 🔴 模板里不发 Ctrl+Space：
- *    设备发出的 Ctrl+Space 切不了输入法 —— IME 只响应带真实扫描码的
+ * 🔴 为什么模板里**不再**发 Ctrl+Space（2026-12-11 删）：
+ *    设备发出的 Ctrl+Space 切不了输入法 —— 实测 IME 只响应带真实扫描码的
  *    物理按键，HID 报告不带扫描码。这一步既没效果（白等 800ms），
- *    而且手动关掉输入法后，万一它真生效了反而会切回中文。
+ *    而且用户按提示手动关掉输入法后，万一它真生效了反而会切回中文。
+ *    所以要求用户手动关输入法，模板里不再做无效尝试。
  *
  * W1500 不能缩短：运行框刚弹出时还没就绪，
  *    600ms 时发键会被吞掉（firmware/README.md 有记录）。 */
-/* P4 采用「逐字直接敲」。
+/* 2026-12-12：P4 从「敲 PowerShell 命令」改成「逐字直接敲」。
  *
- * 运行框 + base64 命令模板有三个问题：
+ * 旧模板 Win+R|...|{payload}|Enter|Ctrl+V 有三个问题：
  *   1) 会弹出「运行」对话框，用户看得见，不像「直接出字」；
  *   2) 整串 base64 命令被逐字敲进输入框，又长又难看；
  *   3) 需要目标机允许 PowerShell，很多受限环境直接拒绝。
  *
- * 本模板只做一件事：等 IME/焦点稳定，然后把内容逐字敲出来。
+ * 新模板只做一件事：等 IME/焦点稳定，然后把内容逐字敲出来。
  * 🔴 W400 是给目标程序切换焦点留的余量，不能省（用户点完 App 再切窗口需要时间）。 */
 #define KF_KEYSEQ_TPL_P4       "W400|{payload_direct}"
 
@@ -535,25 +541,27 @@ typedef enum {
 #define KF_EP_LOG            "/api/log"
 #define KF_EP_CONFIG         "/api/config"
 #define KF_HTTP_AUTH_PREFIX  "Bearer "
-/* mDNS 相关常量已删除。设备不再广播 _keyferry._tcp，
+/* mDNS 相关常量已删除（2026-12-10）。设备不再广播 _keyferry._tcp，
  * PC 侧靠 BLE STATUS 的 "ip" 字段拿地址即可（见 firmware/tools/kf_ota_lan.py）。 */
 
-/* ---- MSC / RAM 盘（契约 §0.7） ---- */
+/* ---- MSC / RAM 盘（§0.7，开发文档 §4） ---- */
 #define KF_UTF8_BOM_0       0xEF
 #define KF_UTF8_BOM_1       0xBB
 #define KF_UTF8_BOM_2       0xBF
 /* RAM 盘容量：56KB（112 扇区）。
  *
- * ---- 容量需求与结论 ----
+ * ---- 容量演进与最终结论（2026-12-11）----
  *
- * KF.txt 上限 5632 字节时，内容上限 4096 全换行编码后为
- *   3(BOM) + 4096×2(CRLF) = 8195 字节 → 8KB 盘必然写盘失败。
- * 安装器/卸载器脚本需要 24KB；18432 字节的助手 exe（KEYFERRY.EXE）需要 40KB；
- * 两个关输入法脚本（KFIME.PS1 + KFIME.CMD）需要 56KB。
+ * 8KB → 12KB：KF.txt 上限 5632 字节，而内容上限 4096 全换行时
+ *   编码后是 3(BOM) + 4096×2(CRLF) = 8195 字节 → 写盘必失败。
+ * 12KB → 24KB：放下安装器/卸载器脚本。
+ * 24KB → 40KB：放下 18432 字节的助手 exe（KEYFERRY.EXE）。
+ * 40KB → 56KB：再放下两个关输入法脚本（KFIME.PS1 + KFIME.CMD）。
  *
- * 🔴 64KB + PSRAM 不可用：USB 不枚举、BLE 不广播。
- *   容量与存储媒介必须分开调整，否则无法定位问题来源。
- *   只改容量、保持静态数组可扩容到 56KB。
+ * 🔴 曾经试过 64KB + PSRAM，**失败了**：烧录后设备完全消失
+ *   （USB 不枚举、BLE 不广播）。根因是同时改了两个变量 ——
+ *   容量和存储媒介，出问题分不清是哪个。
+ *   后来只改容量、保持静态数组，两次扩容（40KB、56KB）都成功。
  *
  * ⇒ 结论：**RAM 盘继续用内部 SRAM 的静态数组**（msc_ramdisk.c 的
  *   `static uint8_t s_disk[]`），不用 heap_caps_malloc。

@@ -1,8 +1,6 @@
 package com.keyferry.app.backup
 
 import com.keyferry.app.data.Preset
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -18,14 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.Credentials
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.net.URI
 import java.security.SecureRandom
-import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
@@ -36,7 +27,7 @@ import javax.crypto.spec.SecretKeySpec
 data class BackupPayload(val settings: Map<String, Any?>, val presets: List<Preset>)
 
 /**
- * 加密备份 / 恢复：JSON 序列化 + AES-256-GCM 加密 + WebDAV 上传下载。
+ * 加密备份 / 恢复：JSON 序列化 + AES-256-GCM 加密（WebDAV 传输见 WebDavClient）。
  *
  * 加密格式（字节序）：
  *   "KFB1"(4B) | salt(16B) | IV(12B) | AES-GCM 密文(含 128bit tag)
@@ -53,17 +44,7 @@ object BackupManager {
     private const val ITERATIONS = 120_000
     private const val KEY_BITS = 256
     private const val TAG_BITS = 128
-    private const val TIMEOUT_SECONDS = 20L
-
     private val magicAscii = MAGIC.toByteArray(Charsets.US_ASCII)
-
-
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .build()
 
     // ---------------------------------------------------------------- 序列化
 
@@ -234,45 +215,4 @@ object BackupManager {
         return SecretKeySpec(keyBytes, "AES")
     }
 
-    // ---------------------------------------------------------------- WebDAV
-
-    /** 用 PUT 上传字节到用户给出的完整文件 URL；非 http/https 直接返回失败。 */
-    suspend fun webdavPut(url: String, user: String, pass: String, data: ByteArray): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                requireHttpUrl(url)
-                val body = data.toRequestBody("application/octet-stream".toMediaType())
-                val request = Request.Builder()
-                    .url(url)
-                    .header("Authorization", Credentials.basic(user, pass))
-                    .put(body)
-                    .build()
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) error("HTTP ${response.code}")
-                }
-                Unit
-            }
-        }
-
-    /** 用 GET 从用户给出的完整文件 URL 下载字节；非 http/https 直接返回失败。 */
-    suspend fun webdavGet(url: String, user: String, pass: String): Result<ByteArray> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                requireHttpUrl(url)
-                val request = Request.Builder()
-                    .url(url)
-                    .header("Authorization", Credentials.basic(user, pass))
-                    .get()
-                    .build()
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) error("HTTP ${response.code}")
-                    response.body?.bytes() ?: error("empty response body")
-                }
-            }
-        }
-
-    private fun requireHttpUrl(url: String) {
-        val scheme = URI.create(url).scheme?.lowercase()
-        require(scheme == "http" || scheme == "https") { "WebDAV URL must be http/https" }
-    }
 }

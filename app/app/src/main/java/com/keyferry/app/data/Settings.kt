@@ -47,7 +47,7 @@ class Settings(private val context: Context) {
          * 配置 schema 版本。用来判断「档位编号是旧的还是新的」。
          *
          * 🔴 为什么需要它：
-         *   档位重排后（P3 空缺填上，P4→P3、P5→P4）。
+         *   2026-12-11 档位重排（P3 空缺填上，P4→P3、P5→P4）。
          *   但 P4/P5 在新旧两版里**都存在**，光看值无法区分
          *   「旧版 P4 = 热键助手」和「新版 P4 = UART」。
          *   所以必须有一个版本标记，否则会重复迁移或漏迁移。
@@ -80,10 +80,19 @@ class Settings(private val context: Context) {
         val WEBDAV_URL = stringPreferencesKey("webdav_url")
         val WEBDAV_USER = stringPreferencesKey("webdav_user")
         val WEBDAV_PASS = stringPreferencesKey("webdav_pass")
+        // 备份密码必填并保存在本机，供手动与自动备份共用；不随备份导出。
+        val BACKUP_PASS = stringPreferencesKey("backup_pass")
+        // 自动备份周期："off" / "4h" / "8h" / "24h" / "48h"，默认 24h。
+        val AUTO_BACKUP_MODE = stringPreferencesKey("auto_backup_mode")
+        val AUTO_BACKUP_LAST_AT = longPreferencesKey("auto_backup_last_at")
+        val AUTO_BACKUP_LAST_OK = booleanPreferencesKey("auto_backup_last_ok")
+        val AUTO_BACKUP_LAST_MSG = stringPreferencesKey("auto_backup_last_msg")
+        // WebDAV 滚动保留份数：7 / 15 / 30，默认 7。
+        val BACKUP_KEEP_COUNT = intPreferencesKey("backup_keep_count")
     }
 
     /**
-     * 一次性把老档位编号迁到新编号。
+     * 一次性把老档位编号迁到新编号（2026-12-11 重排）。
      *
      * 在 init 里启动，异步完成。迁移期间 [profile] 流用
      * [migrateProfileName] 做兜底转换，所以 UI 不会看到错误值。
@@ -102,7 +111,7 @@ class Settings(private val context: Context) {
                     // 🔴 按版本区间分段，每段只做自己那一版的事。
                     //    不能写成「schema < SCHEMA_CURRENT 就全做一遍」——
                     //    那样每升一次版本，老迁移都会重跑，把用户当前的选择改坏。
-                    //    （例如 schema 3→4 时重跑会把纯键盘 P4 又转成 Helper P3。）
+                    //    （2026-12-11 踩过：schema 3→4 时把纯键盘 P4 又转成了 Helper P3。）
 
                     // --- v2 → v3：档位编号重排（旧 P4 热键→P3，旧 P5 UART→P4）---
                     if (schema < 3) {
@@ -122,7 +131,7 @@ class Settings(private val context: Context) {
                         prefs[Keys.KEY_DELAY] = 15
                     }
 
-                    // --- v5 → v6：三个默认值调整 ---
+                    // --- v5 → v6：三个默认值调整（2026-12-12 用户定）---
                     //   只改「还是旧默认值」的项，用户手调过的一律不动。
                     //   工作模式 P1 → P4（直接输入，零安装）；LED 32 → 0（默认不亮）；配色 brand → lake（青碧）。
                     if (schema < 6) {
@@ -131,7 +140,7 @@ class Settings(private val context: Context) {
                         if (prefs[Keys.THEME_PALETTE] == "brand") prefs[Keys.THEME_PALETTE] = "lake"
                     }
 
-                    // --- v6 → v7：换行方式默认 enter → shift_enter ---
+                    // --- v6 → v7：换行方式默认 enter → shift_enter（2026-12-13 用户定）---
                     //   只改「还是旧默认 enter」的；手调成 shift/ctrl/alt 的不动。
                     //   从未设置过的（null）本来就跟随默认值，无需迁移即得新默认。
                     if (schema < 7 && prefs[Keys.NEWLINE_MODE] == "enter") {
@@ -194,6 +203,14 @@ class Settings(private val context: Context) {
     val webdavUrl: Flow<String> = context.dataStore.data.map { it[Keys.WEBDAV_URL] ?: "" }
     val webdavUser: Flow<String> = context.dataStore.data.map { it[Keys.WEBDAV_USER] ?: "" }
     val webdavPass: Flow<String> = context.dataStore.data.map { it[Keys.WEBDAV_PASS] ?: "" }
+    val backupPass: Flow<String> = context.dataStore.data.map { it[Keys.BACKUP_PASS] ?: "" }
+    val autoBackupMode: Flow<String> =
+        context.dataStore.data.map { normalizeAutoMode(it[Keys.AUTO_BACKUP_MODE]) }
+    val autoBackupLastAt: Flow<Long> = context.dataStore.data.map { it[Keys.AUTO_BACKUP_LAST_AT] ?: 0L }
+    val autoBackupLastOk: Flow<Boolean> = context.dataStore.data.map { it[Keys.AUTO_BACKUP_LAST_OK] ?: false }
+    val autoBackupLastMsg: Flow<String> = context.dataStore.data.map { it[Keys.AUTO_BACKUP_LAST_MSG] ?: "" }
+    val backupKeepCount: Flow<Int> =
+        context.dataStore.data.map { normalizeKeepCount(it[Keys.BACKUP_KEEP_COUNT]) }
 
     /** 写方法：设置页 UI 不再用 remember 假状态，切页不丢。 */
     suspend fun setString(key: String, value: String) {
@@ -208,6 +225,19 @@ class Settings(private val context: Context) {
         context.dataStore.edit { it[booleanPreferencesKey(key)] = value }
     }
 
+    suspend fun setLong(key: String, value: Long) {
+        context.dataStore.edit { it[longPreferencesKey(key)] = value }
+    }
+
+    /** 自动备份结果一次性写回（时间、成败、原因同一事务）。 */
+    suspend fun saveAutoBackupResult(ok: Boolean, message: String, at: Long = System.currentTimeMillis()) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AUTO_BACKUP_LAST_AT] = at
+            prefs[Keys.AUTO_BACKUP_LAST_OK] = ok
+            prefs[Keys.AUTO_BACKUP_LAST_MSG] = message
+        }
+    }
+
     suspend fun resetToDefaults() {
         context.dataStore.edit { prefs ->
             // 🔴 不能直接 clear()：会把 cfg_schema 清掉，下次冷启动又跑一遍档位迁移，
@@ -218,15 +248,22 @@ class Settings(private val context: Context) {
         }
     }
 
-    /** 备份用：一次读取全部设置（含凭据，备份文件由用户另设的密码加密）。 */
+    /** 备份用：读取设置导出；本机备份密码与自动备份运行状态不写进备份。 */
     suspend fun snapshot(): Map<String, Any?> =
-        context.dataStore.data.first().asMap().mapKeys { it.key.name }
+        context.dataStore.data.first().asMap()
+            .filterKeys { it.name !in BACKUP_EXCLUDED_KEYS }
+            .mapKeys { it.key.name }
 
     /** 恢复用：清空后按备份内容写入；只写 DataStore 支持的类型。
      * 旧备份可能没有 cfg_schema，此时保留当前值，避免冷启动重跑档位迁移把恢复好的设置改坏。 */
     suspend fun restore(values: Map<String, Any?>) {
         context.dataStore.edit { prefs ->
             val currentSchema = prefs[Keys.SCHEMA]
+            // 本机备份密码与自动备份运行状态不从备份恢复，恢复前先记住，恢复后写回。
+            val localBackupPass = prefs[Keys.BACKUP_PASS]
+            val localAutoLastAt = prefs[Keys.AUTO_BACKUP_LAST_AT]
+            val localAutoLastOk = prefs[Keys.AUTO_BACKUP_LAST_OK]
+            val localAutoLastMsg = prefs[Keys.AUTO_BACKUP_LAST_MSG]
             prefs.clear()
             for ((name, value) in values) {
                 when (value) {
@@ -241,13 +278,27 @@ class Settings(private val context: Context) {
             if (prefs[Keys.SCHEMA] == null && currentSchema != null) {
                 prefs[Keys.SCHEMA] = currentSchema
             }
+            if (localBackupPass != null) prefs[Keys.BACKUP_PASS] = localBackupPass
+            if (localAutoLastAt != null) prefs[Keys.AUTO_BACKUP_LAST_AT] = localAutoLastAt
+            if (localAutoLastOk != null) prefs[Keys.AUTO_BACKUP_LAST_OK] = localAutoLastOk
+            if (localAutoLastMsg != null) prefs[Keys.AUTO_BACKUP_LAST_MSG] = localAutoLastMsg
+            // 备份里的保留份数可能来自旧版本或异常值，统一夹回合法选项。
+            prefs[Keys.BACKUP_KEEP_COUNT] = normalizeKeepCount(prefs[Keys.BACKUP_KEEP_COUNT])
+            prefs[Keys.AUTO_BACKUP_MODE] = normalizeAutoMode(prefs[Keys.AUTO_BACKUP_MODE])
         }
     }
 
     companion object {
-        /* 默认档位：直接输入（P4），零安装、不依赖 U 盘或助手。
-         * 值须与固件 protocol.h 的档位编号一致。 */
-        const val DEFAULT_PROFILE = "P4"   // 直接输入
+        /* 🔴 默认 P1。
+         *
+         * P1 = 敲 kf7x9（5 字符），P2 = 敲 <盘符>:\CLIP.CMD（11 字符）。
+         * 选 P1：命令短 3 倍，打字少 540ms，且不受盘符影响。
+         * 代价是要先跑一次安装器，但只需一次。
+         *
+         * 早期这里写「P1 48 字符 / P2 卷标查盘符 90+ 字符」，那是旧机制
+         * （靠 vol 命令解析卷标找盘符），现已改成 {drive} 占位符。
+         * 2026-12-11 更正。 */
+        const val DEFAULT_PROFILE = "P4"   // 直接输入（2026-12-12 起为默认）
 
     /**
      * 旧档位编号 → 新档位编号。
@@ -271,9 +322,17 @@ class Settings(private val context: Context) {
 
     /** P2 默认盘符：5 = E。与固件 KF_DEFAULT_PROFILE_DRIVE 保持一致。 */
     const val DEFAULT_PROFILE_DRIVE = 5
-        /* 🔴 必须与固件 protocol.h 的 KF_KEYSEQ_TPL_DEFAULT 保持一致。
+        /* 🔴 必须与固件 protocol.h 的 KF_KEYSEQ_TPL_DEFAULT 保持一致
+         * （2026-12-10 修）。
          *
-         * 模板要点：
+         * 原来这里是旧模板
+         *   "Win+R|{profile_cmd}|Enter|W1200|Ctrl+A|Ctrl+C|Alt+F4|W300|Ctrl+V"
+         * —— 打开记事本 → 全选复制 → Alt+F4 关闭 → 粘贴。
+         * 但固件早已改成「一条命令直接进剪贴板」，不开窗口。
+         * App 每次发送都会 setConfig("keyseq_tpl", ...) 把这个旧模板写进设备，
+         * 覆盖固件默认值 → 中文搬运必失败（Alt+F4 弹保存框抢焦点）。
+         *
+         * 新模板的要点：
          *   - W1500：运行框弹出 + IME 就绪需要时间，600ms 时 Ctrl+Space 会被丢
          *   - Ctrl+Space：切英文输入法，否则命令里的字母被 IME 当拼音
          *   - W800：等输入法切换生效
@@ -289,7 +348,7 @@ class Settings(private val context: Context) {
      * 设备只发一个四键组合，不碰 Win+R、不碰输入法。
      * 电脑上的助手接住热键后读 U 盘 KF.txt、写剪贴板，设备再 Ctrl+V。
      *
- * 🔴 W800 不能缩短：W400 时会读到上一次发送的内容 ——
+     * 🔴 W800 不能缩短：W400 时助手会读到上一轮内容 ——
      *    U 盘介质切换后 Windows 需要时间重新枚举卷，
      *    W400 时卷还没挂回来，助手读到的是缓存里的旧文件。
      */
@@ -298,7 +357,14 @@ class Settings(private val context: Context) {
     /**
      * 纯键盘模式的模板 —— 直接输入。
      *
-     * 模板不敲 PowerShell 命令，只做一件事：等焦点稳定，然后把内容逐字敲出来。
+     * 2026-12-12 改：不再敲 PowerShell 命令，改成**逐字直接敲**。
+     *
+     * 旧模板 `Win+R|W1500|{payload}|Enter|W1500|Ctrl+V` 有三个问题：
+     *   1) 会弹出「运行」对话框，用户看得见，不像「直接出字」；
+     *   2) 整串 base64 命令被逐字敲进输入框，又长又难看；
+     *   3) 需要目标机允许 PowerShell，受限环境直接拒绝。
+     *
+     * 新模板只做一件事：等焦点稳定，然后把内容逐字敲出来。
      * 中文走 Alt+小键盘十进制码（见 DirectTypist）。
      *
      * 🔴 必须与固件 protocol.h 的 KF_KEYSEQ_TPL_P4 保持一致。
@@ -309,10 +375,30 @@ class Settings(private val context: Context) {
     /** U 盘（MSC）开关默认值。true = 挂载，与旧行为一致。 */
     const val DEFAULT_USB_MSC = true
 
-    /** Alt 码编码默认值。见 [com.keyferry.app.encode.AltEncoding]。 */
-    const val DEFAULT_ALT_ENC = "gbk"
-    const val DEFAULT_NEWLINE_MODE = "shift_enter"
-    const val DEFAULT_SPECIAL_DELAY = 60
+    /** 默认输入方式：脚本串口（见 [com.keyferry.app.encode.InputMethod]）。 */
+    const val DEFAULT_ALT_ENC = "script"
+        const val DEFAULT_NEWLINE_MODE = "shift_enter"
+        const val DEFAULT_SPECIAL_DELAY = 60
+        const val AUTO_MODE_OFF = "off"
+        const val DEFAULT_AUTO_MODE = "24h"
+        val AUTO_MODE_OPTIONS = listOf("off", "4h", "8h", "24h", "48h")
+        val KEEP_COUNT_OPTIONS = listOf(7, 15, 30)
+        const val DEFAULT_KEEP_COUNT = 7
+
+        /** 备份文件不导出的本机键：备份密码与自动备份运行状态。 */
+        private val BACKUP_EXCLUDED_KEYS = setOf(
+            "backup_pass",
+            "auto_backup_last_at",
+            "auto_backup_last_ok",
+            "auto_backup_last_msg",
+        )
+
+        fun normalizeKeepCount(value: Int?): Int =
+            if (value != null && value in KEEP_COUNT_OPTIONS) value else DEFAULT_KEEP_COUNT
+
+        /** 旧版的 1h/2h 或未知值归到当前默认周期；显式关闭仍保留。 */
+        fun normalizeAutoMode(value: String?): String =
+            if (value != null && value in AUTO_MODE_OPTIONS) value else DEFAULT_AUTO_MODE
 
     const val DEFAULT_KEY_DELAY = 5
         const val DEFAULT_MAX_LEN = 8192
@@ -329,7 +415,7 @@ class Settings(private val context: Context) {
          * 2) 品牌紫是这个 App 的识别色，默认状态先像 KeyFerry；
          * 3) 关掉后所有机型（含 Android 11 及以下）行为一致，排查少一个变量。
          * 想要壁纸取色的人在外观页打开即可，开关旁边写清了它会盖过方案选择。
-         * 升级后默认状态为品牌紫，需要壁纸取色时在外观页重新开启。 */
+         * 代价：老用户升级后第一次打开会从壁纸配色变回品牌紫，再点一下就能改回。 */
         const val DEFAULT_THEME_DYNAMIC = false
     }
 }

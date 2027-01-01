@@ -96,8 +96,8 @@ int main(void)
     }
     assert(found);
 
-    /*接近上限且每行都是 LF 时，BOM+CRLF 展开长度翻倍，
-     * scratch 必须放得下（按 max_len+16 分配会写盘失败）。 */
+    /* 2026-12-08 审查：接近上限且每行都是 LF 时，BOM+CRLF 展开长度翻倍，
+     * scratch 必须放得下（之前按 max_len+16 分配会写盘失败）。 */
     {
         uint8_t big_scratch[3 + 2 * 64 + 16];
         kf_transport_io_t io2 = io;

@@ -39,7 +39,7 @@ static int flush_slot(uint8_t id)
     size_t off = (size_t)id * KF_MACRO_SLOT_SIZE;
     /* 分区按 4KB 扇区擦除，槽位只有 512B：读整扇区→改→擦→写回。
      * 🔴 扇区缓冲必须是 static：本函数在 NimBLE host 写回调（栈仅 4KB）里调用，
-     *    4096 字节栈数组必然爆栈。写操作在 GATT 回调中串行发生。 */
+     *    4096 字节栈数组必然爆栈（2026-12-08 审查）。写操作在 GATT 回调中串行发生。 */
     static uint8_t sector[4096];
     size_t base = off & ~((size_t)4095);
     if (esp_partition_read(s_part, base, sector, sizeof(sector)) != ESP_OK) { return -1; }

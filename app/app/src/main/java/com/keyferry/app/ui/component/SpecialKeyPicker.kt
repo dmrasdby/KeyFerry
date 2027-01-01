@@ -61,7 +61,7 @@ fun SpecialKeyPickerDialog(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     DirectTypist.MODIFIERS.forEach { m ->
                         val on = mods.contains(m)
-                        // 🔴 选中态必须一眼看出：实心主色底 + 对色文字 + 勾号（FilterChip 默认只变淡底色，区分度不足）
+                        // 🔴 选中态必须一眼看出：实心主色底 + 对色文字 + 勾号（FilterChip 默认只变淡底色，实测几乎看不出）
                         Surface(
                             shape = MaterialTheme.shapes.small,
                             color = if (on) MaterialTheme.colorScheme.primary

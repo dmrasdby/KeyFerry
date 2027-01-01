@@ -5,7 +5,7 @@ import java.nio.ByteOrder
 
 /**
  * 内容帧，逐字取自 docs/协议规范.md §1：小端序，7 字节固定头 + 载荷。
- * BLE 内容帧，经 TEXT 特征传输。
+ * BLE TEXT 特征与 HTTP POST /api/text 共用同一个字节格式。
  */
 object Frame {
     const val HEADER_SIZE = 7
@@ -19,7 +19,7 @@ object Frame {
      * KF_FRAME_MODE_CHUNK_MORE 一致）。
      *
      * 🔴 为什么需要：BLE 单次 ATT 写入上限 = MTU-3。MTU 517 时一次最多
-     * 写 514 字节，减 7 字节帧头 = 507 字节正文。设备上 payload=507
+     * 写 514 字节，减 7 字节帧头 = 507 字节正文。真机实测 payload=507
      * 接受、508 立刻回 GATT 错误 0x0D。而契约上限 4096，单帧送不进来。
      */
     const val MODE_CHUNK_MORE = 0x80
@@ -44,7 +44,7 @@ object Frame {
     }
 
     /**
-     * 构造分片帧。
+     * 构造分片帧（2026-12-10 新增）。
      *
      * 与单帧 build 的区别：`len` 字段填**整段内容的总长度**，而不是本片长度；
      * 每片的 payload 是内容的一段。固件按 len 累积，凑齐后拼成一帧。
@@ -76,7 +76,7 @@ object Frame {
     }
 
     /**
-     * 把内容切成不超过 [chunkSize] 的分片。
+     * 把内容切成不超过 [chunkSize] 的分片（2026-12-10 新增）。
      *
      * 🔴 不能简单按字节切：UTF-8 的中文一个字符占 3 字节，
      * 从中间切开会产生非法序列，固件的 UTF-8 校验会直接拒绝整段。

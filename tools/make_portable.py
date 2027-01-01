@@ -24,7 +24,7 @@ VERSION = "v0.9"
 EXT_WHITELIST = {
     ".md", ".c", ".h", ".kt", ".kts", ".gradle", ".toml", ".properties",
     ".xml", ".json", ".yml", ".yaml", ".csv", ".txt", ".py", ".sh",
-    # PC 端脚本（KFS.BAT 串口 / KFU.BAT+KFU.PS1 U盘）是这些扩展名，不加会被静默丢弃。
+    # PC 端脚本（KF-COM.BAT 串口 / KF-UFD.BAT+KF-UFD.PS1 U盘）是这些扩展名，不加会被静默丢弃。
     ".cmd", ".ps1", ".cs",
     ".bat", ".pro",
 }
@@ -191,7 +191,7 @@ def _readme_text(version: str) -> str:
 
 一块 ESP32-S3-WROOM-1-N16R8 常驻插在台式机 USB 口，默认枚举为**纯 USB HID 键盘**。
 手机 App 经 BLE 把文本送给设备，App 侧完成编码，设备按模板 `W400|{payload_direct}`
-逐键敲进目标窗口。三种直接输入方式（GBK / VUC / UNICODE）见
+逐键敲进目标窗口。App 首页五种输入方式（脚本串口 / 脚本U盘 / GBK 简体 / Unicode / VUC 拼音，默认脚本串口）见
 `docs/输入模式系统适配.md`；脚本模式（串口 CDC / U 盘 MSC）见 `docs/协议规范.md` §13。
 
 目标机约束：不新增网卡、不接入内网、不连外网；不装驱动、不改注册表；
@@ -204,7 +204,7 @@ def _readme_text(version: str) -> str:
 | 路径 | 管什么 |
 |---|---|
 | `docs/协议规范.md` | **★ 三端唯一契约**：UUID、内容帧、字段、事件码、错误码、分区表 |
-| `docs/输入模式系统适配.md` | 直接输入方式、脚本模式与 Win8/10/11 适配 |
+| `docs/输入模式系统适配.md` | 五种输入方式、脚本模式与 Win8/10/11 适配 |
 | `firmware/main/` | ESP-IDF 固件：`usb_device` / `msc_ramdisk` / `keyseq` / `ble_svc` / `wifi_sta` / `transport` / `cfg` / `logbuf` / `macro` / `ota` |
 | `firmware/partitions.csv` | 16MB Flash 分区，改它需整片烧录 |
 | `app/app/src/main/` | 原生 Kotlin + Compose App：`ui/` `transport/` `data/` `log/` `encode/` `service/` |

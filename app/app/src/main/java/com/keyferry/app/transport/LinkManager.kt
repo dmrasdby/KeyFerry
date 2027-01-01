@@ -4,7 +4,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * 链路管理：只有 BLE 一条。
+ * 链路管理：只有 BLE 一条（手机热点链路 2026-12-12 已删除）。
  */
 class LinkManager(private val ble: Transport) {
 
@@ -14,7 +14,7 @@ class LinkManager(private val ble: Transport) {
     private var active: Transport? = null
 
     /**
-     * 统一「重新连接」：一次点击覆盖已配对直连与扫描新设备两种场景。
+     * 统一「重新连接」（2026-12-12 合并原「连接已配对」与「扫描新设备」两个按钮）。
      *
      * 策略：先用已配对设备直连（快）；失败再自动降级为强制 BLE 扫描（慢但能找到新设备）。
      * 用户不用判断该点哪个，一次点击覆盖两种场景。
@@ -42,8 +42,8 @@ class LinkManager(private val ble: Transport) {
 
     suspend fun ensureConnected(): Transport = mutex.withLock {
         val existing = active
-        // 🔴 必须校验「真的还连着」：只判 active 非空会在连过一次后一直返回旧对象，
-        //    断线/被锁后仍显示已连接。物理断开就丢弃重连。
+        // 🔴 必须校验「真的还连着」：原来只判 active 非空，一旦连过就永远返回旧对象，
+        //    断线/被锁后仍显示已连接。现在物理断开就丢弃重连。
         if (existing != null && (existing as? BleTransport)?.isConnectedNow() != false) {
             return@withLock existing
         }

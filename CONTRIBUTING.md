@@ -10,7 +10,7 @@
 
 - 固件：ESP-IDF v5.5.6，纯 ASCII 工程路径；组件重拉后要重跑 `python patch_esp_tinyusb.py <工程目录>`。
 - App：JDK 17 / Android SDK 35 / Gradle 8.7，`./gradlew :app:assembleDebug` 与 `./gradlew :app:testDebugUnitTest`。
-- PC 脚本：Windows PowerShell；`.bat` / `.ps1` 保持 CRLF，`.ps1` 保持 UTF-8 BOM，脚本正文只用 ASCII。
+- PC 脚本：Windows PowerShell；`pc/KF-COM.BAT`、`pc/KF-UFD.BAT`、`pc/KF-UFD.PS1` 与 App/固件内嵌字节一致，`.gitattributes` 已设为 `-text`，不要改换行符；其余 `.bat` / `.ps1` 保持 CRLF，含中文的 `.ps1` 保持 UTF-8 BOM。
 - 工具：`python tools/make_portable.py --verify` 可校验源码快照的完整性与日志字段白名单。
 
 ## 红线
@@ -29,7 +29,7 @@
 
 ## 版本约定
 
-App（`versionName` / `versionCode`）与固件（`KF_FW_VERSION`）版本各自独立、不强制同号；各自有实质改动时分别递增。App 发版时更新 `CHANGELOG.md`。
+App（`versionName` / `versionCode`）与固件（`KF_FW_VERSION`）主版本号保持同步（统一为同一个 `x.y`）；任一端有实质改动时两端一起递增，App 发版时更新 `CHANGELOG.md`。
 
 ## 许可证
 
